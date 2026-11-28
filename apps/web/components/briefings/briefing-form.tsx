@@ -517,7 +517,10 @@ export function BriefingForm({
                     >
                       <SelectValue>{selectedDayOfMonthLabel}</SelectValue>
                     </SelectTrigger>
-                    <SelectContent className="max-h-64">
+                    <SelectContent
+                      alignItemWithTrigger={false}
+                      className="max-h-64"
+                    >
                       {DAY_OF_MONTH_OPTIONS.map((item) => (
                         <SelectItem key={item.value} value={String(item.value)}>
                           {item.label}
@@ -558,7 +561,10 @@ export function BriefingForm({
                     >
                       <SelectValue>{formattedTime}</SelectValue>
                     </SelectTrigger>
-                    <SelectContent className="max-h-64">
+                    <SelectContent
+                      alignItemWithTrigger={false}
+                      className="max-h-64"
+                    >
                       {timeOptions.map((item) => (
                         <SelectItem
                           key={item.value}
@@ -586,7 +592,10 @@ export function BriefingForm({
                     >
                       <SelectValue>{selectedTimezoneLabel}</SelectValue>
                     </SelectTrigger>
-                    <SelectContent className="max-h-64">
+                    <SelectContent
+                      alignItemWithTrigger={false}
+                      className="max-h-64"
+                    >
                       {timezoneOptions.map((item) => (
                         <SelectItem key={item.value} value={item.value}>
                           {item.label}
@@ -644,7 +653,7 @@ export function BriefingForm({
               >
                 <SelectValue>{selectedLanguageLabel}</SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent alignItemWithTrigger={false}>
                 {SUPPORTED_LANGUAGES.map((item) => (
                   <SelectItem key={item.code} value={item.code}>
                     {item.label}
