@@ -14,6 +14,7 @@ import {
 import {
   computeNextRunAt,
   normalizeTimeOfDayForDb,
+  normalizeTimezone,
   type ScheduleMode,
 } from "@/lib/schedules";
 import {
@@ -73,6 +74,7 @@ function buildSchedulePayload(input: {
         : [];
   const dayOfMonth = frequency === "monthly" ? input.dayOfMonth : null;
   const timeOfDay = normalizeTimeOfDayForDb(input.timeOfDay);
+  const timezone = normalizeTimezone(input.timezone);
   const status: ScheduleStatus = input.paused ? "paused" : "active";
   const nextRunAt =
     status === "active"
@@ -81,7 +83,7 @@ function buildSchedulePayload(input: {
           daysOfWeek,
           dayOfMonth,
           timeOfDay,
-          timezone: input.timezone,
+          timezone,
         })
       : null;
 
@@ -90,7 +92,7 @@ function buildSchedulePayload(input: {
     daysOfWeek,
     dayOfMonth,
     timeOfDay,
-    timezone: input.timezone,
+    timezone,
     status,
     nextRunAt,
     pausedAt: status === "paused" ? new Date() : null,

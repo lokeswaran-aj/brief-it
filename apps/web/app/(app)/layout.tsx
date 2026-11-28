@@ -69,7 +69,7 @@ export default async function AppLayout({
             </Link>
           </header>
 
-          <div className="flex-1 px-5 py-7 sm:px-8 md:px-12 md:py-12">
+          <div className="flex-1 px-5 py-7 sm:px-8 lg:px-12 lg:py-12">
             <div className="mx-auto w-full max-w-[1040px]">{children}</div>
           </div>
         </SidebarInset>

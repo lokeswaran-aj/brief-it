@@ -110,53 +110,47 @@ export const updateBriefingSchema = baseBriefingSchema
 export type CreateBriefingInput = z.infer<typeof createBriefingSchema>;
 export type UpdateBriefingInput = z.infer<typeof updateBriefingSchema>;
 
-export interface StarterBriefingPreset {
+export interface TopicExamplePreset {
   id: string;
-  chipLabel: string;
-  title: string;
+  label: string;
   prompt: string;
-  scheduleMode: ScheduleMode;
-  daysOfWeek: number[];
-  timeOfDay: string;
-  coverTheme: "forest" | "slate" | "espresso";
-  scheduleLabel: string;
+  coverTheme: "forest" | "slate" | "espresso" | "plum";
 }
 
-export const STARTER_BRIEFINGS: readonly StarterBriefingPreset[] = [
+export const TOPIC_EXAMPLES: readonly TopicExamplePreset[] = [
   {
-    id: "ai-models",
-    chipLabel: "AI models",
-    title: "AI & Models",
+    id: "world-news",
+    label: "World news & global politics",
     prompt:
-      "Major foundation model releases, inference pricing shifts, developer tooling updates, and practical open-weights benchmarks. Skip unverified rumor threads.",
-    scheduleMode: "daily",
-    daysOfWeek: [],
-    timeOfDay: "07:30",
-    coverTheme: "forest",
-    scheduleLabel: "Daily · 7:30 AM",
+      "Major international headlines, diplomatic developments, and policy shifts across Europe, Asia, and the Americas. Focus on what actually changed rather than pundit commentary.",
+    coverTheme: "plum",
   },
   {
-    id: "startup-funding",
-    chipLabel: "Startup funding",
-    title: "Startup Funding",
+    id: "markets-finance",
+    label: "Markets & personal finance",
     prompt:
-      "Seed through Series C funding rounds in developer tools, AI infrastructure, and enterprise SaaS, including lead investors and valuation context. Skip crypto.",
-    scheduleMode: "selected_weekdays",
-    daysOfWeek: [1, 2, 3, 4, 5],
-    timeOfDay: "08:00",
+      "Key stock market moves, central bank interest rate decisions, inflation data, and practical personal finance news affecting savings, taxes, and investing.",
     coverTheme: "slate",
-    scheduleLabel: "Weekdays · 8:00 AM",
   },
   {
-    id: "product-hunt",
-    chipLabel: "Product Hunt",
-    title: "Product Hunt",
+    id: "health-longevity",
+    label: "Health, fitness & longevity",
     prompt:
-      "Standout Product Hunt launches for indie founders, developer productivity, and design tools, focusing on what makes each product genuinely useful.",
-    scheduleMode: "weekly",
-    daysOfWeek: [7],
-    timeOfDay: "09:00",
+      "New peer-reviewed findings in nutrition, sleep, exercise science, and preventive health. Focus on practical takeaways and skip unproven trends.",
     coverTheme: "espresso",
-    scheduleLabel: "Sundays · 9:00 AM",
+  },
+  {
+    id: "ai-tech",
+    label: "AI & technology updates",
+    prompt:
+      "Major AI model releases, consumer tech launches, and meaningful shifts in software, chips, and developer tools worth keeping up with.",
+    coverTheme: "forest",
+  },
+  {
+    id: "startups-business",
+    label: "Startups & business news",
+    prompt:
+      "Notable company launches, funding rounds, acquisitions, and earnings highlights across technology and consumer brands.",
+    coverTheme: "slate",
   },
 ] as const;

@@ -17,6 +17,7 @@ import { getUserBriefingById } from "@/lib/briefings/queries";
 import {
   formatNextRunDisplay,
   formatScheduleCadence,
+  formatTimezoneCity,
   getLanguageLabel,
 } from "@/lib/schedules";
 import { cn } from "@/lib/utils";
@@ -85,7 +86,9 @@ export default async function BriefingDetailPage({
             {schedule ? (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="truncate">{schedule.timezone.replaceAll("_", " ")}</span>
+                <span className="truncate">
+                  {formatTimezoneCity(schedule.timezone)}
+                </span>
               </>
             ) : null}
           </div>
@@ -170,26 +173,24 @@ export default async function BriefingDetailPage({
           </div>
 
           <h3 className="mt-4 font-serif text-[22px] leading-snug text-foreground">
-            Your audio episodes will land here
+            No episodes yet
           </h3>
 
-          <p className="mt-2 max-w-[460px] text-[14px] leading-relaxed text-muted-foreground">
-            Once the research and narration pipeline is connected, every episode
-            will appear here with its audio player, plain transcript, sources,
-            and email delivery status.
+          <p className="mt-2 max-w-[440px] text-[14px] leading-relaxed text-muted-foreground">
+            Your audio player, plain transcript, and source links will appear
+            here as episodes are ready.
           </p>
 
           {nextRunLabel ? (
             <p className="mt-4 rounded-lg border border-border bg-background px-3.5 py-2 text-[13px] text-muted-foreground">
-              Schedule active · Next research window starts{" "}
+              Next research run:{" "}
               <span className="font-mono font-medium text-foreground">
                 {nextRunLabel}
               </span>
             </p>
           ) : isPaused ? (
             <p className="mt-4 rounded-lg border border-border bg-background px-3.5 py-2 text-[13px] text-muted-foreground">
-              This briefing is currently paused. Resume it whenever you want
-              scheduled runs to continue.
+              Paused. Resume to restart scheduled runs.
             </p>
           ) : null}
         </div>

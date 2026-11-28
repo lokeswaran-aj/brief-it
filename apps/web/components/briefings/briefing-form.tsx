@@ -3,7 +3,9 @@
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { TimePicker } from "@/components/briefings/time-picker";
+import { TimezonePicker } from "@/components/briefings/timezone-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,8 +25,8 @@ import {
   type FieldErrors,
 } from "@/lib/briefings/actions";
 import {
-  STARTER_BRIEFINGS,
-  type StarterBriefingPreset,
+  TOPIC_EXAMPLES,
+  type TopicExamplePreset,
 } from "@/lib/briefings/validation";
 import type { ScheduleFrequency, ScheduleStatus } from "@/lib/db/briefing-schema";
 import {
@@ -32,12 +34,10 @@ import {
   formatScheduleCadence,
   formatTime12Hour,
   formatTimeOfDayForInput,
-  formatTimezoneOptionLabel,
-  getSupportedTimezones,
+  normalizeTimezone,
   SCHEDULE_MODE_LABELS,
   SCHEDULE_MODES,
   SUPPORTED_LANGUAGES,
-  TIME_OPTIONS,
   WEEKDAY_OPTIONS,
   type ScheduleMode,
   type SupportedLanguageCode,
@@ -51,12 +51,32 @@ function useBrowserTimezone(): string {
     subscribeNoop,
     () => {
       try {
-        return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        return resolved ? normalizeTimezone(resolved) : "UTC";
       } catch {
         return "UTC";
       }
     },
     () => "UTC",
+  );
+}
+
+function useBrowserTodayIsoWeekday(): number {
+  return useSyncExternalStore(
+    subscribeNoop,
+    () => {
+      const day = new Date().getDay();
+      return day === 0 ? 7 : day;
+    },
+    () => 1,
+  );
+}
+
+function useBrowserTodayDayOfMonth(): number {
+  return useSyncExternalStore(
+    subscribeNoop,
+    () => new Date().getDate(),
+    () => 1,
   );
 }
 
@@ -78,7 +98,7 @@ export interface EditableBriefingData {
 type BriefingFormProps =
   | {
       mode: "create";
-      initialPreset?: StarterBriefingPreset | null;
+      initialPreset?: TopicExamplePreset | null;
       briefing?: undefined;
     }
   | {
@@ -94,46 +114,86 @@ export function BriefingForm({
 }: BriefingFormProps) {
   const router = useRouter();
   const browserTimezone = useBrowserTimezone();
+  const browserTodayIsoWeekday = useBrowserTodayIsoWeekday();
+  const browserTodayDayOfMonth = useBrowserTodayDayOfMonth();
 
-  const [title, setTitle] = useState(
-    mode === "edit" ? briefing.title : "",
-  );
+  const [title, setTitle] = useState(mode === "edit" ? briefing.title : "");
   const [prompt, setPrompt] = useState(
     mode === "edit" ? briefing.prompt : (initialPreset?.prompt ?? ""),
   );
-  const [language, setLanguage] = useState<SupportedLanguageCode>(
+  const [language] = useState<SupportedLanguageCode>(
     mode === "edit" && briefing.language === "en" ? "en" : "en",
   );
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>(() => {
     if (mode === "edit") {
       return briefing.schedule ? briefing.schedule.frequency : "manual";
     }
-    return initialPreset?.scheduleMode ?? "daily";
+    return "daily";
   });
-  const [daysOfWeek, setDaysOfWeek] = useState<number[]>(() => {
-    if (mode === "edit" && briefing.schedule?.daysOfWeek.length) {
+
+  const [selectedWeekdays, setSelectedWeekdays] = useState<number[]>(() => {
+    if (
+      mode === "edit" &&
+      briefing.schedule?.frequency === "selected_weekdays" &&
+      briefing.schedule.daysOfWeek.length > 0
+    ) {
       return briefing.schedule.daysOfWeek;
-    }
-    if (mode === "create" && initialPreset?.daysOfWeek.length) {
-      return initialPreset.daysOfWeek;
     }
     return [1, 2, 3, 4, 5];
   });
-  const [dayOfMonth, setDayOfMonth] = useState<number>(() => {
-    if (mode === "edit" && briefing.schedule?.dayOfMonth) {
-      return briefing.schedule.dayOfMonth;
-    }
-    return 1;
-  });
+
+  const [weeklyDayOverride, setWeeklyDayOverride] = useState<number | null>(
+    () => {
+      if (
+        mode === "edit" &&
+        briefing.schedule?.frequency === "weekly" &&
+        briefing.schedule.daysOfWeek[0]
+      ) {
+        return briefing.schedule.daysOfWeek[0];
+      }
+      return null;
+    },
+  );
+
+  const [biweeklyDayOverride, setBiweeklyDayOverride] = useState<number | null>(
+    () => {
+      if (
+        mode === "edit" &&
+        briefing.schedule?.frequency === "biweekly" &&
+        briefing.schedule.daysOfWeek[0]
+      ) {
+        return briefing.schedule.daysOfWeek[0];
+      }
+      return null;
+    },
+  );
+
+  const [dayOfMonthOverride, setDayOfMonthOverride] = useState<number | null>(
+    () => {
+      if (
+        mode === "edit" &&
+        briefing.schedule?.frequency === "monthly" &&
+        briefing.schedule.dayOfMonth
+      ) {
+        return briefing.schedule.dayOfMonth;
+      }
+      return null;
+    },
+  );
+
   const [timeOfDay, setTimeOfDay] = useState<string>(() => {
     if (mode === "edit" && briefing.schedule) {
       return formatTimeOfDayForInput(briefing.schedule.timeOfDay);
     }
-    return initialPreset?.timeOfDay ?? "07:30";
+    return "07:30";
   });
+
   const [selectedTimezone, setSelectedTimezone] = useState<string | null>(
-    mode === "edit" && briefing.schedule ? briefing.schedule.timezone : null,
+    mode === "edit" && briefing.schedule
+      ? normalizeTimezone(briefing.schedule.timezone)
+      : null,
   );
+
   const [isPaused, setIsPaused] = useState<boolean>(
     mode === "edit" ? briefing.schedule?.status === "paused" : false,
   );
@@ -142,28 +202,11 @@ export function BriefingForm({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const timezone = selectedTimezone ?? browserTimezone;
-
-  const timezoneOptions = useMemo(() => {
-    const zones = getSupportedTimezones(timezone);
-    return zones.map((zone) => ({
-      value: zone,
-      label: formatTimezoneOptionLabel(zone),
-    }));
-  }, [timezone]);
-
-  const timeOptions = useMemo(() => {
-    if (TIME_OPTIONS.some((option) => option.value === timeOfDay)) {
-      return TIME_OPTIONS;
-    }
-    return [
-      { value: timeOfDay, label: formatTime12Hour(timeOfDay) },
-      ...TIME_OPTIONS,
-    ];
-  }, [timeOfDay]);
+  const weeklyDay = weeklyDayOverride ?? browserTodayIsoWeekday;
+  const biweeklyDay = biweeklyDayOverride ?? browserTodayIsoWeekday;
+  const dayOfMonth = dayOfMonthOverride ?? browserTodayDayOfMonth;
 
   const formattedTime = formatTime12Hour(timeOfDay);
-  const selectedTimezoneLabel =
-    timezoneOptions.find((item) => item.value === timezone)?.label ?? timezone;
   const selectedDayOfMonthLabel =
     DAY_OF_MONTH_OPTIONS.find((item) => item.value === dayOfMonth)?.label ??
     `${dayOfMonth}`;
@@ -171,17 +214,21 @@ export function BriefingForm({
     SUPPORTED_LANGUAGES.find((item) => item.code === language)?.label ??
     "English";
 
+  const activeDaysForMode =
+    scheduleMode === "selected_weekdays"
+      ? selectedWeekdays
+      : scheduleMode === "weekly"
+        ? [weeklyDay]
+        : scheduleMode === "biweekly"
+          ? [biweeklyDay]
+          : [];
+
   const scheduleCadenceSummary =
     scheduleMode === "manual"
       ? "Manual only"
       : formatScheduleCadence({
           frequency: scheduleMode,
-          daysOfWeek:
-            scheduleMode === "selected_weekdays"
-              ? daysOfWeek
-              : scheduleMode === "weekly" || scheduleMode === "biweekly"
-                ? [daysOfWeek[0] ?? 1]
-                : [],
+          daysOfWeek: activeDaysForMode,
           dayOfMonth: scheduleMode === "monthly" ? dayOfMonth : null,
           timeOfDay,
           timezone,
@@ -194,22 +241,22 @@ export function BriefingForm({
       daysOfWeek: "",
       dayOfMonth: "",
     }));
-
-    if (nextMode === "selected_weekdays" && daysOfWeek.length === 0) {
-      setDaysOfWeek([1, 2, 3, 4, 5]);
-    } else if (nextMode === "weekly" || nextMode === "biweekly") {
-      setDaysOfWeek([daysOfWeek[0] ?? 1]);
-    }
   }
 
   function handleWeekdayClick(isoDay: number) {
-    if (scheduleMode === "weekly" || scheduleMode === "biweekly") {
-      setDaysOfWeek([isoDay]);
+    if (scheduleMode === "weekly") {
+      setWeeklyDayOverride(isoDay);
       setFieldErrors((prev) => ({ ...prev, daysOfWeek: "" }));
       return;
     }
 
-    setDaysOfWeek((prev) => {
+    if (scheduleMode === "biweekly") {
+      setBiweeklyDayOverride(isoDay);
+      setFieldErrors((prev) => ({ ...prev, daysOfWeek: "" }));
+      return;
+    }
+
+    setSelectedWeekdays((prev) => {
       if (prev.includes(isoDay)) {
         if (prev.length === 1) {
           return prev;
@@ -221,14 +268,9 @@ export function BriefingForm({
     setFieldErrors((prev) => ({ ...prev, daysOfWeek: "" }));
   }
 
-  function applyPreset(preset: StarterBriefingPreset) {
+  function applyTopicExample(preset: TopicExamplePreset) {
     setPrompt(preset.prompt);
-    setScheduleMode(preset.scheduleMode);
-    if (preset.daysOfWeek.length > 0) {
-      setDaysOfWeek(preset.daysOfWeek);
-    }
-    setTimeOfDay(preset.timeOfDay);
-    setFieldErrors({});
+    setFieldErrors((prev) => ({ ...prev, prompt: "" }));
     setErrorMessage(null);
   }
 
@@ -238,18 +280,11 @@ export function BriefingForm({
     setErrorMessage(null);
     setFieldErrors({});
 
-    const normalizedDays =
-      scheduleMode === "selected_weekdays"
-        ? daysOfWeek
-        : scheduleMode === "weekly" || scheduleMode === "biweekly"
-          ? [daysOfWeek[0] ?? 1]
-          : [];
-
     const payload = {
       prompt,
       language,
       scheduleMode,
-      daysOfWeek: normalizedDays,
+      daysOfWeek: activeDaysForMode,
       dayOfMonth: scheduleMode === "monthly" ? dayOfMonth : null,
       timeOfDay,
       timezone,
@@ -309,17 +344,14 @@ export function BriefingForm({
         ) : null}
 
         {mode === "edit" ? (
-          <div className="grid grid-cols-1 gap-3 border-t border-border py-6 md:grid-cols-[200px_1fr] md:gap-7">
-            <div className="space-y-1 md:pt-2">
+          <div className="grid grid-cols-1 gap-3 border-t border-border py-6 lg:grid-cols-[200px_1fr] lg:gap-7">
+            <div className="lg:pt-2">
               <Label
                 htmlFor="briefing-title"
                 className="text-[14px] font-medium text-foreground"
               >
                 Briefing title
               </Label>
-              <p className="text-[12.5px] leading-snug text-muted-foreground">
-                Shown in your sidebar and emails
-              </p>
             </div>
 
             <div className="space-y-2">
@@ -333,7 +365,7 @@ export function BriefingForm({
                   }
                 }}
                 aria-invalid={Boolean(fieldErrors.title)}
-                placeholder="AI & Models"
+                placeholder="Morning World Briefing"
                 className="h-10 rounded-lg border-border bg-card px-3.5 text-[14px] text-foreground shadow-none"
                 required
               />
@@ -346,8 +378,8 @@ export function BriefingForm({
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-3 border-t border-border py-6 md:grid-cols-[200px_1fr] md:gap-7">
-          <div className="space-y-1 md:pt-2">
+        <div className="grid grid-cols-1 gap-3 border-t border-border py-6 lg:grid-cols-[200px_1fr] lg:gap-7">
+          <div className="space-y-1 lg:pt-2">
             <Label
               htmlFor="briefing-prompt"
               className="text-[14px] font-medium text-foreground"
@@ -371,8 +403,8 @@ export function BriefingForm({
                 }
               }}
               aria-invalid={Boolean(fieldErrors.prompt)}
-              placeholder="Major model releases, developer pricing shifts, and practical benchmarks worth reading."
-              className="min-h-[116px] rounded-lg border-border bg-card px-3.5 py-2.5 text-[14px] leading-relaxed text-foreground shadow-none"
+              placeholder="Global headlines, stock market shifts, or any topic you want summarized clearly."
+              className="min-h-[116px] resize-none rounded-lg border-border bg-card px-3.5 py-2.5 text-[14px] leading-relaxed text-foreground shadow-none"
               required
             />
 
@@ -383,30 +415,29 @@ export function BriefingForm({
             ) : null}
 
             {mode === "create" ? (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
+                <p className="text-[12px] font-medium text-muted-foreground">
+                  Examples
+                </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  {STARTER_BRIEFINGS.map((preset) => (
+                  {TOPIC_EXAMPLES.map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
-                      onClick={() => applyPreset(preset)}
-                      className="rounded-md border border-border bg-secondary px-2.5 py-1 text-[12.5px] text-muted-foreground transition-colors hover:border-input hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => applyTopicExample(preset)}
+                      className="rounded-lg border border-border bg-secondary px-3 py-1.5 text-left text-[13px] leading-snug text-muted-foreground transition-colors hover:border-input hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      {preset.chipLabel}
+                      {preset.label}
                     </button>
                   ))}
                 </div>
-                <p className="text-[12.5px] text-muted-foreground">
-                  We&apos;ll automatically generate a short title from your
-                  topic.
-                </p>
               </div>
             ) : null}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 border-t border-border py-6 md:grid-cols-[200px_1fr] md:gap-7">
-          <div className="space-y-1 md:pt-2">
+        <div className="grid grid-cols-1 gap-3 border-t border-border py-6 lg:grid-cols-[200px_1fr] lg:gap-7">
+          <div className="space-y-1 lg:pt-2">
             <span className="block text-[14px] font-medium text-foreground">
               Schedule
             </span>
@@ -415,11 +446,11 @@ export function BriefingForm({
             </p>
           </div>
 
-          <div className="space-y-4">
+          <div className="@container space-y-4">
             <div
               role="radiogroup"
               aria-label="Schedule frequency"
-              className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-secondary p-1 sm:grid-cols-6"
+              className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-secondary p-1 @[480px]:grid-cols-6"
             >
               {SCHEDULE_MODES.map((option) => {
                 const isSelected = scheduleMode === option;
@@ -431,7 +462,7 @@ export function BriefingForm({
                     aria-checked={isSelected}
                     onClick={() => handleScheduleModeChange(option)}
                     className={cn(
-                      "flex min-h-[36px] items-center justify-center rounded-[6px] border px-2 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex min-h-[36px] items-center justify-center rounded-[6px] border px-2.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       isSelected
                         ? "border-border bg-card font-medium text-foreground shadow-2xs"
                         : "border-transparent text-muted-foreground hover:text-foreground",
@@ -457,7 +488,7 @@ export function BriefingForm({
                   className="flex flex-wrap items-center gap-2"
                 >
                   {WEEKDAY_OPTIONS.map((day) => {
-                    const active = daysOfWeek.includes(day.iso);
+                    const active = activeDaysForMode.includes(day.iso);
                     return (
                       <button
                         key={day.iso}
@@ -477,11 +508,6 @@ export function BriefingForm({
                     );
                   })}
                 </div>
-                {scheduleMode === "biweekly" ? (
-                  <p className="text-[12.5px] text-muted-foreground">
-                    Runs every two weeks on the selected day.
-                  </p>
-                ) : null}
                 {fieldErrors.daysOfWeek ? (
                   <p role="alert" className="text-[12.5px] text-destructive">
                     {fieldErrors.daysOfWeek}
@@ -503,7 +529,7 @@ export function BriefingForm({
                     value={String(dayOfMonth)}
                     onValueChange={(value) => {
                       if (value) {
-                        setDayOfMonth(Number(value));
+                        setDayOfMonthOverride(Number(value));
                         setFieldErrors((prev) => ({
                           ...prev,
                           dayOfMonth: "",
@@ -513,7 +539,7 @@ export function BriefingForm({
                   >
                     <SelectTrigger
                       id="briefing-day-of-month"
-                      className="w-[132px] rounded-lg border-border bg-card px-3 font-mono text-[13.5px] font-medium text-foreground shadow-none data-[size=default]:h-10"
+                      className="w-[120px] rounded-lg border-border bg-card px-3 font-mono text-[13.5px] font-medium text-foreground shadow-none data-[size=default]:h-10"
                     >
                       <SelectValue>{selectedDayOfMonthLabel}</SelectValue>
                     </SelectTrigger>
@@ -531,8 +557,7 @@ export function BriefingForm({
                 </div>
                 {dayOfMonth >= 29 ? (
                   <p className="text-[12.5px] text-muted-foreground">
-                    In shorter months, research runs on the last day of the
-                    month.
+                    Runs on the last day in shorter months.
                   </p>
                 ) : null}
                 {fieldErrors.dayOfMonth ? (
@@ -545,64 +570,29 @@ export function BriefingForm({
 
             {scheduleMode !== "manual" ? (
               <div className="space-y-2.5">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[156px_1fr]">
-                  <Select
+                <div className="grid grid-cols-1 gap-3 @[420px]:grid-cols-[196px_1fr]">
+                  <TimePicker
                     value={timeOfDay}
-                    onValueChange={(value) => {
-                      if (value) {
-                        setTimeOfDay(value);
+                    onChange={(nextTime) => {
+                      setTimeOfDay(nextTime);
+                      if (fieldErrors.timeOfDay) {
                         setFieldErrors((prev) => ({ ...prev, timeOfDay: "" }));
                       }
                     }}
-                  >
-                    <SelectTrigger
-                      aria-label="Research start time"
-                      className="w-full rounded-lg border-border bg-card px-3 font-mono text-[13.5px] font-medium tabular-nums text-foreground shadow-none data-[size=default]:h-10"
-                    >
-                      <SelectValue>{formattedTime}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent
-                      alignItemWithTrigger={false}
-                      className="max-h-64"
-                    >
-                      {timeOptions.map((item) => (
-                        <SelectItem
-                          key={item.value}
-                          value={item.value}
-                          className="font-mono text-[13px]"
-                        >
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    invalid={Boolean(fieldErrors.timeOfDay)}
+                  />
 
-                  <Select
+                  <TimezonePicker
                     value={timezone}
-                    onValueChange={(value) => {
-                      if (value) {
-                        setSelectedTimezone(value);
+                    detectedTimezone={browserTimezone}
+                    onChange={(nextZone) => {
+                      setSelectedTimezone(nextZone);
+                      if (fieldErrors.timezone) {
                         setFieldErrors((prev) => ({ ...prev, timezone: "" }));
                       }
                     }}
-                  >
-                    <SelectTrigger
-                      aria-label="Timezone"
-                      className="w-full rounded-lg border-border bg-card px-3 text-[14px] text-foreground shadow-none data-[size=default]:h-10"
-                    >
-                      <SelectValue>{selectedTimezoneLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent
-                      alignItemWithTrigger={false}
-                      className="max-h-64"
-                    >
-                      {timezoneOptions.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    invalid={Boolean(fieldErrors.timezone)}
+                  />
                 </div>
 
                 {fieldErrors.timeOfDay || fieldErrors.timezone ? (
@@ -621,15 +611,14 @@ export function BriefingForm({
               </div>
             ) : (
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                No recurring schedule. You&apos;ll be able to generate episodes
-                on demand whenever you like.
+                No recurring schedule. Generate episodes on demand.
               </p>
             )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 border-t border-border py-6 md:grid-cols-[200px_1fr] md:gap-7">
-          <div className="space-y-1 md:pt-2">
+        <div className="grid grid-cols-1 gap-3 border-t border-border py-6 lg:grid-cols-[200px_1fr] lg:gap-7">
+          <div className="lg:pt-2">
             <Label
               htmlFor="briefing-language"
               className="text-[14px] font-medium text-foreground"
@@ -639,17 +628,11 @@ export function BriefingForm({
           </div>
 
           <div className="space-y-2">
-            <Select
-              value={language}
-              onValueChange={(value) => {
-                if (value === "en") {
-                  setLanguage(value);
-                }
-              }}
-            >
+            <Select value={language} disabled>
               <SelectTrigger
                 id="briefing-language"
-                className="w-full rounded-lg border-border bg-card px-3 text-[14px] text-foreground shadow-none data-[size=default]:h-10 sm:w-[240px]"
+                disabled
+                className="w-full max-w-[240px] cursor-not-allowed rounded-lg border-border bg-secondary/70 px-3 text-[14px] text-muted-foreground opacity-80 shadow-none data-[size=default]:h-10"
               >
                 <SelectValue>{selectedLanguageLabel}</SelectValue>
               </SelectTrigger>
@@ -662,7 +645,7 @@ export function BriefingForm({
               </SelectContent>
             </Select>
             <p className="text-[12.5px] text-muted-foreground">
-              Audio and transcript language. More languages coming soon.
+              More languages coming soon.
             </p>
           </div>
         </div>
@@ -671,7 +654,7 @@ export function BriefingForm({
           className={cn(
             "border-t border-border pt-6",
             mode === "create"
-              ? "md:pl-[228px]"
+              ? "lg:pl-[228px]"
               : "flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between",
           )}
         >
