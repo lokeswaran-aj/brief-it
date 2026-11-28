@@ -54,7 +54,10 @@ export function AppSidebar({ user, briefings }: AppSidebarProps) {
   }
 
   return (
-    <Sidebar collapsible="icon" className="border-r border-sidebar-border">
+    <Sidebar
+      collapsible="icon"
+      className="border-r border-sidebar-border font-editorial-sans"
+    >
       <SidebarHeader className="px-3.5 pb-2 pt-5 group-data-[collapsible=icon]:px-2">
         <SidebarMenu>
           <SidebarMenuItem>

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Figtree, Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import "./globals.css";
@@ -14,6 +14,17 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
 });
 
+const instrumentSerif = Instrument_Serif({
+  weight: "400",
+  subsets: ["latin"],
+  variable: "--font-instrument-serif",
+});
+
+const figtree = Figtree({
+  subsets: ["latin"],
+  variable: "--font-figtree",
+});
+
 export const metadata: Metadata = {
   title: "Brief-it",
   description: "Personalized audio briefings, on your schedule.",
@@ -23,7 +34,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={cn("font-sans", geistSans.variable, geistMono.variable)}
+      className={cn(
+        "font-sans",
+        geistSans.variable,
+        geistMono.variable,
+        instrumentSerif.variable,
+        figtree.variable,
+      )}
     >
       <body className="min-h-screen antialiased">
         <TooltipProvider>{children}</TooltipProvider>

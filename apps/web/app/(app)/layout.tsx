@@ -1,5 +1,4 @@
 import type { CSSProperties } from "react";
-import { Figtree, Instrument_Serif } from "next/font/google";
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { Plus } from "lucide-react";
@@ -11,19 +10,7 @@ import {
 } from "@/components/ui/sidebar";
 import { requireSession } from "@/lib/auth-session";
 import { getUserBriefings } from "@/lib/briefings/queries";
-import { cn } from "@/lib/utils";
 import { AppSidebar } from "./app-sidebar";
-
-const instrumentSerif = Instrument_Serif({
-  weight: "400",
-  subsets: ["latin"],
-  variable: "--font-instrument-serif",
-});
-
-const figtree = Figtree({
-  subsets: ["latin"],
-  variable: "--font-figtree",
-});
 
 export default async function AppLayout({
   children,
@@ -39,13 +26,7 @@ export default async function AppLayout({
   const defaultOpen = sidebarCookie !== "false";
 
   return (
-    <div
-      className={cn(
-        instrumentSerif.variable,
-        figtree.variable,
-        "min-h-screen bg-background font-editorial-sans text-foreground",
-      )}
-    >
+    <div className="min-h-screen bg-background font-editorial-sans text-foreground">
       <SidebarProvider
         defaultOpen={defaultOpen}
         style={{ "--sidebar-width": "14.5rem" } as CSSProperties}
@@ -88,9 +69,9 @@ export default async function AppLayout({
             </Link>
           </header>
 
-          <main className="flex-1 px-5 py-7 sm:px-8 md:px-12 md:py-12">
+          <div className="flex-1 px-5 py-7 sm:px-8 md:px-12 md:py-12">
             <div className="mx-auto w-full max-w-[1040px]">{children}</div>
-          </main>
+          </div>
         </SidebarInset>
       </SidebarProvider>
     </div>
