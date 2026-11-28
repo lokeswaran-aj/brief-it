@@ -1,6 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 
-const GEMINI_TITLE_MODEL = "gemini-2.5-flash-lite";
+const DEFAULT_GEMINI_TITLE_MODEL = "gemini-3.5-flash-lite";
 const TITLE_TIMEOUT_MS = 4500;
 const MAX_TITLE_LENGTH = 60;
 
@@ -80,13 +80,15 @@ export async function generateBriefingTitle(prompt: string): Promise<string> {
     return deriveFallbackTitle(prompt);
   }
 
+  const model =
+    process.env.GEMINI_TITLE_MODEL?.trim() || DEFAULT_GEMINI_TITLE_MODEL;
   const ai = new GoogleGenAI({ apiKey });
 
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
     const response = await Promise.race([
       ai.models.generateContent({
-        model: GEMINI_TITLE_MODEL,
+        model,
         contents: [
           "Write a concise, editorial 2 to 5 word title for a recurring audio news briefing based on the topic below.",
           "Rules:",
