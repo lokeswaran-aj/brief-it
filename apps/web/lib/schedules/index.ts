@@ -5,12 +5,12 @@ import type {
 } from "@/lib/db/briefing-schema";
 
 export const SCHEDULE_MODES = [
-  "manual",
   "daily",
   "selected_weekdays",
   "weekly",
   "biweekly",
   "monthly",
+  "manual",
 ] as const;
 
 export type ScheduleMode = (typeof SCHEDULE_MODES)[number];

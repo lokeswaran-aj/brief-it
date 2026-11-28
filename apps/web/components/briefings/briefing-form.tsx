@@ -513,7 +513,7 @@ export function BriefingForm({
                   >
                     <SelectTrigger
                       id="briefing-day-of-month"
-                      className="h-10 w-[132px] rounded-lg border-border bg-card px-3 font-mono text-[13.5px] font-medium text-foreground shadow-none"
+                      className="w-[132px] rounded-lg border-border bg-card px-3 font-mono text-[13.5px] font-medium text-foreground shadow-none data-[size=default]:h-10"
                     >
                       <SelectValue>{selectedDayOfMonthLabel}</SelectValue>
                     </SelectTrigger>
@@ -554,7 +554,7 @@ export function BriefingForm({
                   >
                     <SelectTrigger
                       aria-label="Research start time"
-                      className="h-10 w-full rounded-lg border-border bg-card px-3 font-mono text-[13.5px] font-medium tabular-nums text-foreground shadow-none"
+                      className="w-full rounded-lg border-border bg-card px-3 font-mono text-[13.5px] font-medium tabular-nums text-foreground shadow-none data-[size=default]:h-10"
                     >
                       <SelectValue>{formattedTime}</SelectValue>
                     </SelectTrigger>
@@ -582,7 +582,7 @@ export function BriefingForm({
                   >
                     <SelectTrigger
                       aria-label="Timezone"
-                      className="h-10 w-full rounded-lg border-border bg-card px-3 text-[14px] text-foreground shadow-none"
+                      className="w-full rounded-lg border-border bg-card px-3 text-[14px] text-foreground shadow-none data-[size=default]:h-10"
                     >
                       <SelectValue>{selectedTimezoneLabel}</SelectValue>
                     </SelectTrigger>
@@ -640,7 +640,7 @@ export function BriefingForm({
             >
               <SelectTrigger
                 id="briefing-language"
-                className="h-10 w-full rounded-lg border-border bg-card px-3 text-[14px] text-foreground shadow-none sm:w-[240px]"
+                className="w-full rounded-lg border-border bg-card px-3 text-[14px] text-foreground shadow-none data-[size=default]:h-10 sm:w-[240px]"
               >
                 <SelectValue>{selectedLanguageLabel}</SelectValue>
               </SelectTrigger>
