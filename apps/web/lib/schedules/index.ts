@@ -16,12 +16,12 @@ export const SCHEDULE_MODES = [
 export type ScheduleMode = (typeof SCHEDULE_MODES)[number];
 
 export const SCHEDULE_MODE_LABELS: Record<ScheduleMode, string> = {
-  manual: "Manual",
   daily: "Daily",
   selected_weekdays: "Weekdays",
   weekly: "Weekly",
   biweekly: "Biweekly",
   monthly: "Monthly",
+  manual: "Manual",
 };
 
 export interface WeekdayOption {
@@ -49,24 +49,6 @@ export const SUPPORTED_LANGUAGES = [
 export type SupportedLanguageCode =
   (typeof SUPPORTED_LANGUAGES)[number]["code"];
 
-export interface TimeOption {
-  value: string;
-  label: string;
-}
-
-export const TIME_OPTIONS: readonly TimeOption[] = Array.from(
-  { length: 48 },
-  (_, index) => {
-    const hours = Math.floor(index / 2);
-    const minutes = index % 2 === 0 ? 0 : 30;
-    const value = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-    return {
-      value,
-      label: formatTime12Hour(value),
-    };
-  },
-);
-
 export const DAY_OF_MONTH_OPTIONS = Array.from({ length: 31 }, (_, index) => {
   const day = index + 1;
   return {
@@ -88,8 +70,111 @@ export interface ScheduleLike extends ScheduleConfig {
   nextRunAt: Date | null;
 }
 
+export interface TimezoneOption {
+  value: string;
+  city: string;
+  zoneName: string;
+  offsetLabel: string;
+  offsetMinutes: number;
+  currentTime: string;
+  searchText: string;
+}
+
+const TIMEZONE_ALIASES: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Europe/Kiev": "Europe/Kyiv",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "US/Eastern": "America/New_York",
+  "US/Central": "America/Chicago",
+  "US/Mountain": "America/Denver",
+  "US/Pacific": "America/Los_Angeles",
+  "Etc/UTC": "UTC",
+  "Etc/GMT": "UTC",
+};
+
+const TIMEZONE_SEARCH_HINTS: Record<string, string> = {
+  "Asia/Kolkata": "india ist mumbai delhi bengaluru bangalore chennai hyderabad pune",
+  "America/New_York": "usa us eastern est edt boston miami washington atlanta philadelphia",
+  "America/Chicago": "usa us central cst cdt austin dallas houston minneapolis",
+  "America/Denver": "usa us mountain mst mdt salt lake phoenix",
+  "America/Los_Angeles": "usa us pacific pst pdt san francisco seattle silicon valley california",
+  "America/Toronto": "canada ontario montreal ottawa",
+  "America/Vancouver": "canada british columbia",
+  "Europe/London": "uk united kingdom britain england gmt bst",
+  "Europe/Berlin": "germany cet cest munich frankfurt",
+  "Europe/Paris": "france cet cest",
+  "Europe/Amsterdam": "netherlands holland",
+  "Europe/Zurich": "switzerland",
+  "Europe/Dublin": "ireland",
+  "Asia/Dubai": "uae united arab emirates abu dhabi gst",
+  "Asia/Singapore": "sgt malaysia",
+  "Asia/Tokyo": "japan jst osaka",
+  "Asia/Seoul": "korea kst",
+  "Asia/Shanghai": "china beijing shenzhen",
+  "Asia/Hong_Kong": "hkt",
+  "Australia/Sydney": "aest aedt melbourne canberra",
+  "Pacific/Auckland": "new zealand nzst nzdt",
+};
+
 export function isValidIanaTimezone(timezone: string): boolean {
   return Boolean(timezone) && IANAZone.isValidZone(timezone);
+}
+
+export function normalizeTimezone(timezone: string): string {
+  const trimmed = timezone.trim();
+  const mapped = TIMEZONE_ALIASES[trimmed] ?? trimmed;
+  if (isValidIanaTimezone(mapped)) {
+    return mapped;
+  }
+  if (isValidIanaTimezone(trimmed)) {
+    return trimmed;
+  }
+  return "UTC";
+}
+
+/**
+ * Formats an IANA timezone into a clean city-focused display name without the
+ * leading continent (e.g. "Asia/Kolkata" -> "Kolkata",
+ * "America/Indiana/Tell_City" -> "Tell City, Indiana").
+ */
+export function formatTimezoneCity(timezone: string): string {
+  const canonical = normalizeTimezone(timezone);
+  if (canonical === "UTC") {
+    return "UTC";
+  }
+
+  const parts = canonical
+    .split("/")
+    .map((segment) => segment.replaceAll("_", " "));
+
+  if (parts.length <= 1) {
+    return parts[0] ?? canonical;
+  }
+
+  if (parts.length === 2) {
+    return parts[1];
+  }
+
+  const subRegion = parts[1];
+  const city = parts.slice(2).join(" / ");
+  if (subRegion === "Argentina") {
+    return city;
+  }
+  return `${city}, ${subRegion}`;
+}
+
+export function formatUtcOffset(offsetMinutes: number): string {
+  if (offsetMinutes === 0) {
+    return "UTC+00:00";
+  }
+  const sign = offsetMinutes > 0 ? "+" : "-";
+  const abs = Math.abs(offsetMinutes);
+  const hours = String(Math.floor(abs / 60)).padStart(2, "0");
+  const minutes = String(abs % 60).padStart(2, "0");
+  return `UTC${sign}${hours}:${minutes}`;
 }
 
 export function normalizeTimeOfDayForDb(raw: string): string {
@@ -376,16 +461,6 @@ export function formatNextRunDisplay(
   return `${dt.toFormat("ccc, LLL d")} at ${timeText}${suffix}`;
 }
 
-export function formatTimezoneOptionLabel(timezone: string): string {
-  if (!isValidIanaTimezone(timezone)) {
-    return timezone;
-  }
-  const now = DateTime.now().setZone(timezone);
-  const offset = now.toFormat("ZZ");
-  const city = timezone.replaceAll("_", " ");
-  return `${city} (UTC${offset})`;
-}
-
 const FALLBACK_TIMEZONES = [
   "UTC",
   "America/Los_Angeles",
@@ -407,20 +482,81 @@ const FALLBACK_TIMEZONES = [
   "Pacific/Auckland",
 ];
 
-export function getSupportedTimezones(includeTimezone?: string): string[] {
-  let zones: string[];
+export function buildTimezoneOption(
+  timezone: string,
+  referenceNow: Date = new Date(),
+): TimezoneOption {
+  const canonical = normalizeTimezone(timezone);
+  const dt = DateTime.fromJSDate(referenceNow, { zone: canonical });
+  const city = formatTimezoneCity(canonical);
+  const zoneName =
+    canonical === "UTC"
+      ? "Coordinated Universal Time"
+      : (dt.offsetNameLong ?? city);
+  const offsetLabel = formatUtcOffset(dt.offset);
+  const currentTime = dt.toFormat("h:mm a");
+  const shortAbbr = dt.offsetNameShort ?? "";
+  const compactOffset = offsetLabel
+    .replace("UTC", "")
+    .replace(":00", "")
+    .replace(/([+-])0(\d)/, "$1$2");
+  const hints = TIMEZONE_SEARCH_HINTS[canonical] ?? "";
+
+  return {
+    value: canonical,
+    city,
+    zoneName,
+    offsetLabel,
+    offsetMinutes: dt.offset,
+    currentTime,
+    searchText: [
+      city,
+      zoneName,
+      canonical,
+      canonical.replaceAll("_", " "),
+      offsetLabel,
+      offsetLabel.replace("UTC", "GMT"),
+      compactOffset,
+      shortAbbr,
+      hints,
+    ]
+      .join(" ")
+      .toLowerCase(),
+  };
+}
+
+export function getTimezoneOptions(
+  includeTimezone?: string,
+  referenceNow: Date = new Date(),
+): TimezoneOption[] {
+  let rawZones: string[];
   try {
-    zones =
+    rawZones =
       typeof Intl.supportedValuesOf === "function"
         ? Intl.supportedValuesOf("timeZone")
         : [...FALLBACK_TIMEZONES];
   } catch {
-    zones = [...FALLBACK_TIMEZONES];
+    rawZones = [...FALLBACK_TIMEZONES];
   }
 
-  const set = new Set<string>(zones);
-  if (includeTimezone && isValidIanaTimezone(includeTimezone)) {
-    set.add(includeTimezone);
+  const canonicalSet = new Set<string>(["UTC"]);
+  for (const zone of rawZones) {
+    canonicalSet.add(normalizeTimezone(zone));
   }
-  return [...set];
+  if (includeTimezone) {
+    canonicalSet.add(normalizeTimezone(includeTimezone));
+  }
+
+  const options = [...canonicalSet].map((zone) =>
+    buildTimezoneOption(zone, referenceNow),
+  );
+
+  options.sort((a, b) => {
+    if (a.offsetMinutes !== b.offsetMinutes) {
+      return a.offsetMinutes - b.offsetMinutes;
+    }
+    return a.city.localeCompare(b.city);
+  });
+
+  return options;
 }
