@@ -43,7 +43,7 @@ export function SignOutButton() {
         size="sm"
         onClick={handleSignOut}
         disabled={isPending}
-        className="w-full"
+        className="w-full border-sidebar-border bg-card/70 text-muted-foreground shadow-none hover:bg-card hover:text-foreground"
       >
         {isPending ? (
           <Loader2
