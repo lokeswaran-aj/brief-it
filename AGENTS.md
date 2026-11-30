@@ -8,7 +8,7 @@ These are planning decisions, not implemented capabilities. Latest user instruct
 
 ## Current Setup and Scope
 
-Start with the standalone Next.js app in `apps/web`; use `app/` directly, without `src/`, a root JavaScript package, or pnpm workspaces (a standalone `apps/web/pnpm-workspace.yaml` with `allowBuilds` only is fine for pnpm 11). Install and run commands from `apps/web`. Use Node.js 24 LTS and the package's pinned pnpm version. Run `pnpm lint`, `pnpm typecheck`, and `pnpm build` for web verification. Google auth (Better Auth + Drizzle ORM) and briefing/schedule management (create, detail, edit, pause/resume, and the Morning Edition Today dashboard) are implemented; episode generation and the Python/Celery pipeline are next. Add workers and infrastructure only when their implementation begins.
+Start with the standalone Next.js app in `apps/web`; use `app/` directly, without `src/`, a root JavaScript package, or pnpm workspaces (a standalone `apps/web/pnpm-workspace.yaml` with `allowBuilds` only is fine for pnpm 11). Install and run commands from `apps/web`. Use Node.js 24 LTS and the package's pinned pnpm version. Run `pnpm lint`, `pnpm typecheck`, and `pnpm build` for web verification. Google auth (Better Auth + Drizzle ORM), briefing/schedule management (create, detail, edit, pause/resume, Morning Edition Today dashboard), and the episode + Postgres outbox schema, transactional "Generate now" trigger, status polling API, and episode progress/listening route are implemented; the Python/Celery worker and dispatcher pipeline are next. Add workers and infrastructure only when their implementation begins.
 
 ## Agreed MVP
 
@@ -16,9 +16,9 @@ Start with the standalone Next.js app in `apps/web`; use `app/` directly, withou
 - Setup: single topic prompt, language (English at launch, extensible BCP-47 codes), schedule, and auto-detected IANA timezone. Briefing titles are generated automatically via Gemini on creation (editable afterward). Coverage windows derive automatically from schedule cadence / since the previous episode rather than being configured separately.
 - Manual-only, daily, selected-weekday, weekly, biweekly, and monthly schedules with exact hour/minute + AM/PM start times; edit, pause, and resume controls (soft delete deferred).
 - Scheduled time means research starts then; delivery follows minutes later, without a promised turnaround.
-- First generation uses the real pipeline. Show progress, allow users to leave, and email when ready.
+- First generation waits for the user to click "Generate now" and uses the real pipeline. Show progress and allow users to leave; episode-ready email delivery is deferred to a separate feature.
 - Listening page: audio player, plain transcript, sources, and previous episodes. Transcript synchronization is deferred.
-- No duration selector. Target five minutes, allow shorter episodes, and never pad. Maximum length, five or ten minutes, remains undecided.
+- No duration selector. Target five minutes, allow shorter episodes, never pad, and cap episode length at five minutes (300 seconds) for now.
 - Multilingual audio and matching transcripts; research may use other languages. Launch languages remain open.
 
 ## Terminology
@@ -70,7 +70,7 @@ The user has GCP credits and prioritizes low operational burden and portability 
 
 ## Deferred Decisions and Working Guidance
 
-Research tools, budgets, evidence validation, detailed lifecycle, exact Gemini/TTS models, regions, worker scaling, email provider, and missed-schedule behavior remain open. Drizzle ORM and Drizzle Kit are finalized for Postgres schema and migrations. Preserve citations, distinguish publication/event dates, avoid repeated stories, and retain structured evidence beyond any concise report.
+Research budgets, evidence validation, exact Gemini/TTS model versions, regions, worker scaling, email provider, and missed-schedule behavior remain open. Drizzle ORM and Drizzle Kit are finalized for Postgres schema and migrations; Firecrawl (API/SDK) is selected for web research tools, and Gemini TTS is selected for audio synthesis. Preserve citations, distinguish publication/event dates, avoid repeated stories, and retain structured evidence beyond any concise report.
 
 Working guidance:
 
