@@ -3,22 +3,21 @@
 import {
   AlertCircle,
   Check,
-  Clock,
   ExternalLink,
-  FileText,
   Headphones,
   Loader2,
   RefreshCw,
 } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefingCoverSleeve } from "@/components/briefings/cover-sleeve";
 import { EpisodeStatusBadge } from "@/components/episodes/episode-status-badge";
 import { GenerateEpisodeButton } from "@/components/episodes/generate-episode-button";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { EpisodePipelineStage, EpisodeStatus } from "@/lib/db/episode-schema";
+import type {
+  EpisodePipelineStage,
+  EpisodeStatus,
+} from "@/lib/db/episode-schema";
 import {
   formatCoverageWindow,
   formatEpisodeDate,
@@ -44,26 +43,22 @@ const PIPELINE_STEPS: readonly PipelineStepDefinition[] = [
   {
     key: "queued",
     title: "Queued",
-    description:
-      "Request saved to Postgres outbox and waiting for a background worker.",
+    description: "Request received and waiting to begin.",
   },
   {
     key: "research",
     title: "Research",
-    description:
-      "Searching and verifying dated sources within the coverage window.",
+    description: "Finding and checking recent reporting for this window.",
   },
   {
     key: "script",
-    title: "Script & transcript",
-    description:
-      "Drafting a concise spoken briefing (capped at 5 minutes) and plain transcript.",
+    title: "Script and transcript",
+    description: "Writing a concise spoken briefing and plain transcript.",
   },
   {
     key: "audio",
-    title: "Audio & publishing",
-    description:
-      "Synthesizing speech with Gemini TTS and preparing private playback.",
+    title: "Audio",
+    description: "Recording the narration and preparing playback.",
   },
 ] as const;
 
@@ -291,55 +286,41 @@ export function EpisodeProgressView({
         />
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <EpisodeStatusBadge status={episode.status} />
-            <Badge
-              variant="secondary"
-              className="rounded-md border border-border bg-secondary px-2 py-0.5 text-[12px] font-medium text-muted-foreground"
-            >
-              {episode.triggerType === "scheduled" ? "Scheduled" : "Manual"}
-            </Badge>
-            <Link
-              href={`/briefings/${episode.briefingId}`}
-              className="text-[13px] font-medium text-primary underline-offset-4 hover:underline"
-            >
-              {episode.briefingTitle}
-            </Link>
-          </div>
+          {episode.status !== "ready" ? (
+            <div className="mb-2">
+              <EpisodeStatusBadge status={episode.status} />
+            </div>
+          ) : null}
 
-          <h1 className="mt-2 font-serif text-[32px] leading-[1.12] tracking-[-0.015em] text-foreground sm:text-[40px]">
+          <h1 className="font-serif text-[32px] leading-[1.12] tracking-[-0.015em] text-foreground sm:text-[40px]">
             {episode.headline?.trim()
               ? episode.headline
               : isActive
                 ? "Preparing your episode"
                 : episode.status === "failed"
                   ? "Episode generation stopped"
-                  : `${episode.briefingTitle} edition`}
+                  : `${episode.briefingTitle} episode`}
           </h1>
 
           {episode.summary ? (
-            <p className="mt-2 max-w-[68ch] text-[15px] leading-relaxed text-muted-foreground">
+            <p className="mt-2.5 max-w-[68ch] text-[15px] leading-relaxed text-muted-foreground">
               {episode.summary}
             </p>
           ) : null}
 
-          <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13.5px] text-muted-foreground">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13.5px] text-muted-foreground tabular-nums">
             <span>
-              Coverage:{" "}
-              <span className="font-mono text-[12.5px] text-foreground">
+              Coverage{" "}
+              <span className="font-medium text-foreground">
                 {coverageLabel}
               </span>
             </span>
-            <span aria-hidden="true">·</span>
             <span>{languageLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono text-[12.5px] tabular-nums">
-              {lengthSummary}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono text-[12.5px] tabular-nums">
-              {createdLabel}
-            </span>
+            <span>{lengthSummary}</span>
+            {episode.triggerType === "scheduled" ? (
+              <span>Scheduled</span>
+            ) : null}
+            <span>{createdLabel}</span>
           </div>
         </div>
       </header>
@@ -347,20 +328,15 @@ export function EpisodeProgressView({
       {isActive ? (
         <section
           aria-labelledby="generation-progress-heading"
-          className="rounded-2xl border border-border bg-card p-6 sm:p-7"
+          className="rounded-2xl border border-border bg-card p-5 sm:p-7"
         >
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h2
-                id="generation-progress-heading"
-                className="font-serif text-[24px] leading-tight text-foreground"
-              >
-                Generation progress
-              </h2>
-              <p className="mt-1 text-[14px] text-muted-foreground">
-                {statusMeta.description}
-              </p>
-            </div>
+          <div className="flex items-center justify-between gap-3">
+            <h2
+              id="generation-progress-heading"
+              className="font-serif text-[24px] leading-tight text-foreground"
+            >
+              Generation progress
+            </h2>
 
             <Button
               type="button"
@@ -368,18 +344,19 @@ export function EpisodeProgressView({
               size="sm"
               onClick={() => void fetchLatestStatus({ manual: true })}
               disabled={isRefreshing}
-              className="h-8 rounded-lg border-input bg-background px-3 text-[12.5px] font-medium text-foreground shadow-none hover:bg-secondary"
+              className="h-9 shrink-0 rounded-lg border-input bg-background px-3 text-[12.5px] font-medium text-foreground shadow-none hover:bg-secondary sm:h-8"
             >
               <RefreshCw
-                className={cn(
-                  "size-3.5",
-                  isRefreshing && "animate-spin",
-                )}
+                className={cn("size-3.5", isRefreshing && "animate-spin")}
                 aria-hidden="true"
               />
               <span>Refresh</span>
             </Button>
           </div>
+
+          <p className="mt-1 text-[14px] text-muted-foreground">
+            {statusMeta.description}
+          </p>
 
           <ol className="mt-6 space-y-4">
             {PIPELINE_STEPS.map((step, index) => {
@@ -447,21 +424,10 @@ export function EpisodeProgressView({
             })}
           </ol>
 
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background px-4 py-3 text-[13px] text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <Clock className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              <span>
-                You can leave this page anytime — generation runs in the
-                background and this link updates automatically.
-              </span>
-            </div>
-            {episode.status === "queued" &&
-            episode.latestRequestStatus === "pending" ? (
-              <span className="font-mono text-[12px] text-muted-foreground">
-                Outbox: pending worker
-              </span>
-            ) : null}
-          </div>
+          <p className="mt-6 border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
+            You can leave this page anytime. This link updates automatically as
+            each step finishes.
+          </p>
 
           {pollError ? (
             <p role="alert" className="mt-3 text-[12.5px] text-destructive">
@@ -474,7 +440,7 @@ export function EpisodeProgressView({
       {episode.status === "failed" ? (
         <section
           aria-labelledby="generation-failed-heading"
-          className="rounded-2xl border border-destructive-border bg-destructive-subtle p-6 sm:p-7"
+          className="rounded-2xl border border-destructive-border bg-destructive-subtle p-5 sm:p-7"
         >
           <div className="flex items-start gap-3">
             <AlertCircle
@@ -507,49 +473,45 @@ export function EpisodeProgressView({
       {episode.status === "ready" ? (
         <section
           aria-labelledby="audio-player-heading"
-          className="rounded-2xl border border-border bg-card p-6 sm:p-7"
+          className="rounded-2xl border border-border bg-card p-5 sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3.5">
               <div
                 aria-hidden="true"
-                className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+                className="flex size-11 shrink-0 items-center justify-center rounded-full bg-secondary text-primary"
               >
                 <Headphones className="size-5" />
               </div>
               <div>
                 <h2
                   id="audio-player-heading"
-                  className="text-[16px] font-semibold text-foreground"
+                  className="text-[15.5px] font-semibold text-foreground"
                 >
-                  {episode.hasAudio
-                    ? "Audio edition ready"
-                    : "Audio playback pending"}
+                  Audio
                 </h2>
-                <p className="mt-0.5 text-[13.5px] text-muted-foreground">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13.5px] text-muted-foreground tabular-nums">
                   {durationLabel ? (
-                    <span className="font-mono tabular-nums text-foreground">
+                    <span className="font-medium text-foreground">
                       {durationLabel}
                     </span>
                   ) : (
-                    <span>{formatMaxDurationLabel(episode.maxDurationSeconds)}</span>
+                    <span>
+                      {formatMaxDurationLabel(episode.maxDurationSeconds)}
+                    </span>
                   )}
                   {displaySources.length > 0 ? (
-                    <>
-                      {" · "}
+                    <span>
                       {displaySources.length}{" "}
                       {displaySources.length === 1 ? "source" : "sources"}
-                    </>
+                    </span>
                   ) : null}
-                  {transcriptParagraphs.length > 0
-                    ? " · Plain transcript below"
-                    : ""}
-                </p>
+                </div>
               </div>
             </div>
 
-            <span className="rounded-lg border border-border bg-background px-3 py-1.5 text-[12.5px] text-muted-foreground">
-              Authorized audio player arrives with TTS &amp; Cloud Storage
+            <span className="rounded-md bg-secondary px-2.5 py-1 text-[12.5px] font-medium text-muted-foreground">
+              Audio playback coming soon
             </span>
           </div>
         </section>
@@ -557,20 +519,14 @@ export function EpisodeProgressView({
 
       {transcriptParagraphs.length > 0 ? (
         <section aria-labelledby="transcript-heading" className="space-y-4">
-          <div className="flex items-center gap-2">
-            <FileText
-              className="size-4 text-primary"
-              aria-hidden="true"
-            />
-            <h2
-              id="transcript-heading"
-              className="font-serif text-[26px] leading-tight tracking-[-0.01em] text-foreground"
-            >
-              Transcript
-            </h2>
-          </div>
+          <h2
+            id="transcript-heading"
+            className="font-serif text-[26px] leading-tight tracking-[-0.01em] text-foreground"
+          >
+            Transcript
+          </h2>
 
-          <div className="rounded-2xl border border-border bg-card px-6 py-7 sm:px-8">
+          <div className="rounded-2xl border border-border bg-card px-5 py-6 sm:px-8 sm:py-7">
             <div className="max-w-[68ch] space-y-4 text-[15px] leading-[1.75] text-foreground">
               {transcriptParagraphs.map((paragraph, index) => (
                 <p key={index}>{paragraph}</p>
@@ -602,49 +558,46 @@ export function EpisodeProgressView({
               const outlet = source.publisher || source.domain;
 
               return (
-                <li key={source.id} className="py-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                      <a
-                        href={source.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group inline-flex items-baseline gap-1.5 text-[15px] font-semibold leading-snug text-foreground transition-colors hover:text-primary"
-                      >
-                        <span className="font-mono text-[12px] font-normal text-muted-foreground">
-                          [{source.position}]
-                        </span>
-                        <span className="underline-offset-4 group-hover:underline">
-                          {source.title}
-                        </span>
-                        <ExternalLink
-                          className="size-3.5 shrink-0 translate-y-0.5 text-muted-foreground transition-colors group-hover:text-primary"
-                          aria-hidden="true"
-                        />
-                      </a>
+                <li key={source.id} className="flex items-start gap-2.5 py-4">
+                  <span className="w-6 shrink-0 pt-0.5 font-mono text-[12px] text-muted-foreground">
+                    [{source.position}]
+                  </span>
 
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted-foreground">
-                        {outlet ? <span>{outlet}</span> : null}
-                        {publishedLabel ? (
-                          <>
-                            {outlet ? <span aria-hidden="true">·</span> : null}
-                            <span>Published {publishedLabel}</span>
-                          </>
-                        ) : null}
-                        {eventLabel && eventLabel !== publishedLabel ? (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>Event {eventLabel}</span>
-                          </>
-                        ) : null}
-                      </div>
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={source.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group text-[15px] font-semibold leading-snug text-foreground transition-colors hover:text-primary"
+                    >
+                      <span className="underline-offset-4 group-hover:underline">
+                        {source.title}
+                      </span>
+                      <ExternalLink
+                        className="ml-1.5 inline-block size-3.5 align-[-2px] text-muted-foreground transition-colors group-hover:text-primary"
+                        aria-hidden="true"
+                      />
+                    </a>
 
-                      {source.excerpt ? (
-                        <p className="mt-2 max-w-[70ch] text-[13.5px] leading-relaxed text-muted-foreground">
-                          {source.excerpt}
-                        </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-muted-foreground">
+                      {outlet ? (
+                        <span className="font-medium text-foreground/80">
+                          {outlet}
+                        </span>
+                      ) : null}
+                      {publishedLabel ? (
+                        <span>Published {publishedLabel}</span>
+                      ) : null}
+                      {eventLabel && eventLabel !== publishedLabel ? (
+                        <span>Event {eventLabel}</span>
                       ) : null}
                     </div>
+
+                    {source.excerpt ? (
+                      <p className="mt-2 max-w-[70ch] text-[13.5px] leading-relaxed text-muted-foreground">
+                        {source.excerpt}
+                      </p>
+                    ) : null}
                   </div>
                 </li>
               );

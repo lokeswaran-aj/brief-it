@@ -193,33 +193,42 @@ export default async function DashboardPage() {
                   No episodes yet
                 </p>
                 <p className="mt-1.5 max-w-[440px] text-[13.5px] leading-relaxed text-muted-foreground">
-                  Click New episode on any briefing to generate your first audio
-                  edition, or open a briefing to start one manually.
+                  Choose New episode on any briefing to start your first
+                  episode.
                 </p>
               </div>
             )}
 
             {nextUpcoming && nextUpcomingLabel ? (
-              <Link
-                href={`/briefings/${nextUpcoming.briefing.id}`}
-                className="group flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3.5 text-[13px] transition-colors hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
+              <div className="border-b border-border">
+                <Link
+                  href={`/briefings/${nextUpcoming.briefing.id}`}
+                  className="group flex items-start gap-2.5 py-3.5 text-[13px] transition-colors hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:items-center sm:-mx-2 sm:rounded-lg sm:px-2"
+                >
                   <BriefingCoverSleeve
                     theme={nextUpcoming.briefing.coverTheme}
-                    className="size-[22px] rounded-[5px]"
+                    className="mt-0.5 size-[22px] shrink-0 rounded-[5px] sm:mt-0"
                   />
-                  <span className="truncate font-semibold text-foreground transition-colors group-hover:text-primary">
-                    {nextUpcoming.briefing.title}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground">
-                    Next scheduled
-                  </span>
-                </div>
-                <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
-                  {nextUpcomingLabel}
-                </span>
-              </Link>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="truncate font-semibold text-foreground transition-colors group-hover:text-primary">
+                        {nextUpcoming.briefing.title}
+                      </span>
+                      <span className="hidden shrink-0 text-muted-foreground sm:inline">
+                        Next scheduled
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground sm:shrink-0">
+                      <span className="text-[12.5px] sm:hidden">
+                        Next scheduled
+                      </span>
+                      <span className="font-mono text-[12px] tabular-nums">
+                        {nextUpcomingLabel}
+                      </span>
+                    </div>
+                  </div>
+                </Link>
+              </div>
             ) : null}
           </div>
         </section>

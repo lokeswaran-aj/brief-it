@@ -74,42 +74,42 @@ export function getEpisodeStatusMeta(status: EpisodeStatus): EpisodeStatusMeta {
       return {
         label: "Queued",
         shortLabel: "Queued",
-        description: "Saved to the queue and waiting for a background worker.",
+        description: "Waiting to start research.",
         tone: "active",
       };
     case "researching":
       return {
         label: "Researching",
         shortLabel: "Researching",
-        description: "Gathering and verifying dated sources in the coverage window.",
+        description: "Finding and verifying recent sources.",
         tone: "active",
       };
     case "scripting":
       return {
         label: "Writing script",
         shortLabel: "Scripting",
-        description: "Drafting a concise spoken briefing and plain transcript.",
+        description: "Writing the spoken briefing and transcript.",
         tone: "active",
       };
     case "generating_audio":
       return {
-        label: "Generating audio",
+        label: "Recording audio",
         shortLabel: "Audio",
-        description: "Synthesizing spoken audio and preparing playback.",
+        description: "Recording the narration and preparing playback.",
         tone: "active",
       };
     case "ready":
       return {
         label: "Ready",
         shortLabel: "Ready",
-        description: "Your audio briefing, transcript, and sources are ready.",
+        description: "Audio, transcript, and sources are ready.",
         tone: "ready",
       };
     case "failed":
       return {
         label: "Failed",
         shortLabel: "Failed",
-        description: "Generation stopped before finishing this episode.",
+        description: "Generation stopped before finishing.",
         tone: "failed",
       };
   }
@@ -185,10 +185,8 @@ export function formatCoverageWindow(
   }
 
   const sameYear = start.getFullYear() === end.getFullYear();
-  const sameDay =
-    sameYear &&
-    start.getMonth() === end.getMonth() &&
-    start.getDate() === end.getDate();
+  const sameMonth = sameYear && start.getMonth() === end.getMonth();
+  const sameDay = sameMonth && start.getDate() === end.getDate();
 
   if (sameDay) {
     return new Intl.DateTimeFormat("en-US", {
@@ -196,6 +194,15 @@ export function formatCoverageWindow(
       day: "numeric",
       year: "numeric",
     }).format(end);
+  }
+
+  if (sameMonth) {
+    const startFormatted = new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+    }).format(start);
+
+    return `${startFormatted} to ${end.getDate()}, ${end.getFullYear()}`;
   }
 
   const startFormatted = new Intl.DateTimeFormat("en-US", {
@@ -210,7 +217,7 @@ export function formatCoverageWindow(
     year: "numeric",
   }).format(end);
 
-  return `${startFormatted} – ${endFormatted}`;
+  return `${startFormatted} to ${endFormatted}`;
 }
 
 export function getEpisodeDisplayTitle(episode: {
@@ -234,13 +241,5 @@ export function getEpisodeDisplayTitle(episode: {
         day: "numeric",
       }).format(date);
 
-  if (isEpisodeActiveStatus(episode.status)) {
-    return shortDate ? `${shortDate} edition (generating)` : "New edition";
-  }
-
-  if (episode.status === "failed") {
-    return shortDate ? `${shortDate} edition (failed)` : "Failed edition";
-  }
-
-  return shortDate ? `${shortDate} edition` : "Episode";
+  return shortDate ? `${shortDate} episode` : "New episode";
 }

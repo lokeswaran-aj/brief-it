@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Loader2, Sparkles } from "lucide-react";
+import { AudioLines, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -42,12 +42,7 @@ export function GenerateEpisodeButton({
           className="size-3.5 motion-safe:animate-spin"
           aria-hidden="true"
         />
-        <span>View generation</span>
-        <ArrowRight
-          data-icon="inline-end"
-          className="size-3.5"
-          aria-hidden="true"
-        />
+        <span>View progress</span>
       </Link>
     );
   }
@@ -65,9 +60,8 @@ export function GenerateEpisodeButton({
       }
 
       router.push(`/episodes/${result.episodeId}`);
-      router.refresh();
     } catch {
-      setErrorMessage("Could not queue episode generation. Please try again.");
+      setErrorMessage("Could not start episode generation. Please try again.");
       setIsPending(false);
     }
   }
@@ -94,13 +88,13 @@ export function GenerateEpisodeButton({
             aria-hidden="true"
           />
         ) : (
-          <Sparkles
+          <AudioLines
             data-icon="inline-start"
             className="size-3.5"
             aria-hidden="true"
           />
         )}
-        <span>{isPending ? "Queuing..." : label}</span>
+        <span>{isPending ? "Starting..." : label}</span>
       </Button>
 
       {errorMessage ? (

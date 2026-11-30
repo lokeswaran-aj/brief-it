@@ -1,13 +1,13 @@
 "use client";
 
 import {
-  ArrowUpRight,
+  AudioLines,
+  ChevronRight,
   Loader2,
   MoreHorizontal,
   Pause,
   Pencil,
   Play,
-  Sparkles,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -78,7 +78,6 @@ export function DashboardBriefingRowActions({
         return;
       }
       router.push(`/episodes/${result.episodeId}`);
-      router.refresh();
     } catch {
       setErrorMessage("Could not start generation.");
       setIsGenerating(false);
@@ -91,7 +90,7 @@ export function DashboardBriefingRowActions({
         {activeEpisodeId ? (
           <Link
             href={`/episodes/${activeEpisodeId}`}
-            className="inline-flex h-[27px] items-center justify-center gap-1.5 rounded-[8px] border border-primary/25 bg-primary/8 px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-primary/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-primary/25 bg-primary/8 px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-primary/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring after:absolute after:-inset-y-1.5 after:-inset-x-0.5 sm:h-[28px] sm:after:hidden"
           >
             <Loader2
               className="size-3 motion-safe:animate-spin"
@@ -104,7 +103,7 @@ export function DashboardBriefingRowActions({
             type="button"
             onClick={() => handleToggleSchedule("active")}
             disabled={isBusy}
-            className="inline-flex h-[27px] items-center justify-center gap-1.5 rounded-[8px] border border-input bg-background px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55"
+            className="relative inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-input bg-background px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55 after:absolute after:-inset-y-1.5 after:-inset-x-0.5 sm:h-[28px] sm:after:hidden"
           >
             {isToggling ? (
               <Loader2 className="size-3 animate-spin" aria-hidden="true" />
@@ -116,12 +115,12 @@ export function DashboardBriefingRowActions({
             type="button"
             onClick={handleGenerateEpisode}
             disabled={isBusy}
-            className="inline-flex h-[27px] items-center justify-center gap-1.5 rounded-[8px] border border-input bg-background px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55"
+            className="relative inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-input bg-background px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55 after:absolute after:-inset-y-1.5 after:-inset-x-0.5 sm:h-[28px] sm:after:hidden"
           >
             {isGenerating ? (
               <Loader2 className="size-3 animate-spin" aria-hidden="true" />
             ) : null}
-            <span>{isGenerating ? "Queuing..." : "New episode"}</span>
+            <span>{isGenerating ? "Starting..." : "New episode"}</span>
           </button>
         )}
 
@@ -129,7 +128,7 @@ export function DashboardBriefingRowActions({
           <DropdownMenuTrigger
             aria-label={`More options for ${briefingTitle}`}
             disabled={isBusy}
-            className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+            className="relative inline-flex size-8 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 after:absolute after:-inset-1.5 sm:size-7 sm:after:hidden"
           >
             <MoreHorizontal className="size-[18px]" aria-hidden="true" />
           </DropdownMenuTrigger>
@@ -143,24 +142,24 @@ export function DashboardBriefingRowActions({
               render={<Link href={`/briefings/${briefingId}`} />}
               className="cursor-pointer gap-2 rounded-md px-2.5 py-1.5 text-[13px] focus:bg-secondary focus:text-foreground"
             >
-              <ArrowUpRight
+              <ChevronRight
                 className="size-3.5 text-muted-foreground"
                 aria-hidden="true"
               />
               <span>Open briefing</span>
             </DropdownMenuItem>
 
-            {!activeEpisodeId ? (
+            {isPaused && !activeEpisodeId ? (
               <DropdownMenuItem
                 onClick={handleGenerateEpisode}
                 disabled={isBusy}
                 className="cursor-pointer gap-2 rounded-md px-2.5 py-1.5 text-[13px] focus:bg-secondary focus:text-foreground"
               >
-                <Sparkles
+                <AudioLines
                   className="size-3.5 text-muted-foreground"
                   aria-hidden="true"
                 />
-                <span>Generate now</span>
+                <span>New episode</span>
               </DropdownMenuItem>
             ) : null}
 

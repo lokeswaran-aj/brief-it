@@ -7,7 +7,6 @@ import { PromptCollapsible } from "@/components/briefings/prompt-collapsible";
 import { ScheduleStatusButton } from "@/components/briefings/schedule-status-button";
 import { EpisodeListRow } from "@/components/episodes/episode-list";
 import { GenerateEpisodeButton } from "@/components/episodes/generate-episode-button";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { requireSession } from "@/lib/auth-session";
 import { getUserBriefingById } from "@/lib/briefings/queries";
@@ -62,25 +61,15 @@ export default async function BriefingDetailPage({
         />
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {isPaused ? (
-              <Badge
-                variant="secondary"
-                className="rounded-md border border-border bg-secondary px-2 py-0.5 text-[12px] font-medium text-muted-foreground"
-              >
-                Paused
-              </Badge>
-            ) : !schedule ? (
-              <Badge
-                variant="secondary"
-                className="rounded-md border border-border bg-secondary px-2 py-0.5 text-[12px] font-medium text-muted-foreground"
-              >
-                Manual only
-              </Badge>
-            ) : null}
-          </div>
+          {isPaused || !schedule ? (
+            <div className="mb-1.5 flex flex-wrap items-center gap-2">
+              <span className="inline-flex w-fit items-center rounded-md border border-border bg-secondary px-2 py-0.5 text-[12px] leading-4 font-medium text-muted-foreground">
+                {isPaused ? "Paused" : "Manual only"}
+              </span>
+            </div>
+          ) : null}
 
-          <h1 className="mt-1 font-serif text-[34px] leading-[1.1] tracking-[-0.015em] text-foreground sm:text-[42px]">
+          <h1 className="font-serif text-[34px] leading-[1.1] tracking-[-0.015em] text-foreground sm:text-[42px]">
             {briefing.title}
           </h1>
 
@@ -151,7 +140,7 @@ export default async function BriefingDetailPage({
           {briefingEpisodes.length > 0 ? (
             <span className="font-mono text-[12px] text-muted-foreground">
               {briefingEpisodes.length}{" "}
-              {briefingEpisodes.length === 1 ? "edition" : "editions"}
+              {briefingEpisodes.length === 1 ? "episode" : "episodes"}
             </span>
           ) : null}
         </div>
@@ -163,7 +152,7 @@ export default async function BriefingDetailPage({
             ))}
           </ul>
         ) : (
-          <div className="flex flex-col items-center rounded-2xl border border-border bg-card px-6 py-12 text-center sm:px-10">
+          <div className="flex flex-col items-center rounded-2xl border border-border bg-card px-6 py-11 text-center sm:px-10">
             <div className="flex size-11 items-center justify-center rounded-full bg-secondary text-primary">
               <Headphones className="size-5" aria-hidden="true" />
             </div>
@@ -172,21 +161,14 @@ export default async function BriefingDetailPage({
               No episodes yet
             </h3>
 
-            <p className="mt-2 max-w-[440px] text-[14px] leading-relaxed text-muted-foreground">
-              Click Generate now to queue your first audio briefing. Your audio
-              player, plain transcript, and sources will appear here.
+            <p className="mt-2 max-w-[420px] text-[14px] leading-relaxed text-muted-foreground">
+              Generate an episode anytime to start research. Audio, transcript,
+              and sources will appear here.
             </p>
 
-            {nextRunLabel ? (
-              <p className="mt-4 rounded-lg border border-border bg-background px-3.5 py-2 text-[13px] text-muted-foreground">
-                Next research run:{" "}
-                <span className="font-mono font-medium text-foreground">
-                  {nextRunLabel}
-                </span>
-              </p>
-            ) : isPaused ? (
-              <p className="mt-4 rounded-lg border border-border bg-background px-3.5 py-2 text-[13px] text-muted-foreground">
-                Paused. Resume to restart scheduled runs.
+            {isPaused ? (
+              <p className="mt-3 text-[13px] text-muted-foreground">
+                This schedule is paused. Resume above for automatic episodes.
               </p>
             ) : null}
           </div>
