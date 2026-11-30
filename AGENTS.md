@@ -8,13 +8,13 @@ These are planning decisions, not implemented capabilities. Latest user instruct
 
 ## Current Setup and Scope
 
-Start with the standalone Next.js app in `apps/web`; use `app/` directly, without `src/`, a root JavaScript package, or pnpm workspaces (a standalone `apps/web/pnpm-workspace.yaml` with `allowBuilds` only is fine for pnpm 11). Install and run commands from `apps/web`. Use Node.js 24 LTS and the package's pinned pnpm version. Run `pnpm lint`, `pnpm typecheck`, and `pnpm build` for web verification. Google auth with Better Auth and Drizzle ORM is implemented; briefing creation is the next task. Add workers and infrastructure only when their implementation begins.
+Start with the standalone Next.js app in `apps/web`; use `app/` directly, without `src/`, a root JavaScript package, or pnpm workspaces (a standalone `apps/web/pnpm-workspace.yaml` with `allowBuilds` only is fine for pnpm 11). Install and run commands from `apps/web`. Use Node.js 24 LTS and the package's pinned pnpm version. Run `pnpm lint`, `pnpm typecheck`, and `pnpm build` for web verification. Google auth (Better Auth + Drizzle ORM) and briefing/schedule management (create, detail, edit, pause/resume, and the Morning Edition Today dashboard) are implemented; episode generation and the Python/Celery pipeline are next. Add workers and infrastructure only when their implementation begins.
 
 ## Agreed MVP
 
 - Google sign-in, briefing creation, immediate generation, recurring schedules, and history.
-- Setup: topic/instructions, coverage period, language, schedule, and timezone. Coverage period and frequency are separate.
-- Daily, selected-weekday, and weekly schedules; edit, pause, resume, and delete controls.
+- Setup: single topic prompt, language (English at launch, extensible BCP-47 codes), schedule, and auto-detected IANA timezone. Briefing titles are generated automatically via Gemini on creation (editable afterward). Coverage windows derive automatically from schedule cadence / since the previous episode rather than being configured separately.
+- Manual-only, daily, selected-weekday, weekly, biweekly, and monthly schedules with exact hour/minute + AM/PM start times; edit, pause, and resume controls (soft delete deferred).
 - Scheduled time means research starts then; delivery follows minutes later, without a promised turnaround.
 - First generation uses the real pipeline. Show progress, allow users to leave, and email when ready.
 - Listening page: audio player, plain transcript, sources, and previous episodes. Transcript synchronization is deferred.
