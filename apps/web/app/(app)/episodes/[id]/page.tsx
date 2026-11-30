@@ -1,0 +1,92 @@
+import { ArrowLeft } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { PromptCollapsible } from "@/components/briefings/prompt-collapsible";
+import { EpisodeListRow } from "@/components/episodes/episode-list";
+import { EpisodeProgressView } from "@/components/episodes/episode-progress-view";
+import { requireSession } from "@/lib/auth-session";
+import {
+  getBriefingEpisodes,
+  getUserEpisodeDetail,
+  serializeEpisodeDetail,
+} from "@/lib/episodes/queries";
+
+export const metadata: Metadata = {
+  title: "Episode · Brief-it",
+};
+
+export default async function EpisodeDetailPage({
+  params,
+}: PageProps<"/episodes/[id]">) {
+  const [{ user }, { id }] = await Promise.all([requireSession(), params]);
+  const detail = await getUserEpisodeDetail(user.id, id);
+
+  if (!detail) {
+    notFound();
+  }
+
+  const previousEpisodes = await getBriefingEpisodes(
+    user.id,
+    detail.briefing.id,
+    {
+      limit: 10,
+      excludeEpisodeId: detail.episode.id,
+    },
+  );
+
+  const serialized = serializeEpisodeDetail(detail);
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <Link
+          href={`/briefings/${detail.briefing.id}`}
+          className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden="true" />
+          <span>Back to {detail.briefing.title}</span>
+        </Link>
+      </div>
+
+      <EpisodeProgressView
+        key={`${serialized.id}:${serialized.updatedAt}`}
+        initialEpisode={serialized}
+      />
+
+      <PromptCollapsible
+        prompt={detail.episode.promptSnapshot}
+        label="Topic instructions frozen for this episode"
+        defaultOpen={false}
+      />
+
+      {previousEpisodes.length > 0 ? (
+        <section
+          aria-labelledby="previous-episodes-heading"
+          className="space-y-3"
+        >
+          <div className="flex items-baseline justify-between gap-4">
+            <h2
+              id="previous-episodes-heading"
+              className="font-serif text-[26px] leading-tight tracking-[-0.01em] text-foreground"
+            >
+              Previous episodes
+            </h2>
+            <Link
+              href={`/briefings/${detail.briefing.id}`}
+              className="text-[13px] font-medium text-primary underline-offset-4 hover:underline"
+            >
+              All editions
+            </Link>
+          </div>
+
+          <ul className="divide-y divide-border border-y border-border">
+            {previousEpisodes.map((episode) => (
+              <EpisodeListRow key={episode.id} episode={episode} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+}

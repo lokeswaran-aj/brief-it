@@ -11,10 +11,16 @@ import { cn } from "@/lib/utils";
 
 interface PromptCollapsibleProps {
   prompt: string;
+  label?: string;
+  defaultOpen?: boolean;
 }
 
-export function PromptCollapsible({ prompt }: PromptCollapsibleProps) {
-  const [open, setOpen] = useState(true);
+export function PromptCollapsible({
+  prompt,
+  label = "What we cover",
+  defaultOpen = true,
+}: PromptCollapsibleProps) {
+  const [open, setOpen] = useState(defaultOpen);
 
   return (
     <Collapsible
@@ -23,7 +29,7 @@ export function PromptCollapsible({ prompt }: PromptCollapsibleProps) {
       className="border-y border-border py-5"
     >
       <CollapsibleTrigger className="inline-flex items-center gap-1.5 rounded-md py-0.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <span>What we cover</span>
+        <span>{label}</span>
         <ChevronDown
           className={cn(
             "size-3.5 transition-transform duration-150",
