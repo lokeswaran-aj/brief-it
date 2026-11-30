@@ -7,6 +7,7 @@ import {
   LocalGreeting,
   LocalTodayDate,
 } from "@/components/briefings/today-clock";
+import { EpisodeListRow } from "@/components/episodes/episode-list";
 import { buttonVariants } from "@/components/ui/button";
 import { requireSession } from "@/lib/auth-session";
 import {
@@ -18,6 +19,10 @@ import {
   TOPIC_EXAMPLES,
   type TopicExamplePreset,
 } from "@/lib/briefings/validation";
+import {
+  getUserActiveEpisodesByBriefing,
+  getUserRecentEpisodes,
+} from "@/lib/episodes/queries";
 import {
   formatNextRunDisplay,
   formatScheduleSummary,
@@ -124,6 +129,11 @@ export default async function DashboardPage() {
     );
   }
 
+  const [recentEpisodes, activeEpisodeByBriefing] = await Promise.all([
+    getUserRecentEpisodes(user.id, 10),
+    getUserActiveEpisodesByBriefing(user.id),
+  ]);
+
   const nextUpcoming = findNextUpcomingBriefing(userBriefings);
   const nextUpcomingLabel =
     nextUpcoming && nextUpcoming.briefing.schedule?.timezone
@@ -167,15 +177,27 @@ export default async function DashboardPage() {
           </h2>
 
           <div className="border-t border-border">
-            <div className="border-b border-border py-8">
-              <p className="text-[15px] font-medium text-foreground">
-                No episodes yet
-              </p>
-              <p className="mt-1.5 max-w-[440px] text-[13.5px] leading-relaxed text-muted-foreground">
-                Your audio briefings, plain transcripts, and source links will
-                appear here once episode generation is live.
-              </p>
-            </div>
+            {recentEpisodes.length > 0 ? (
+              <ul className="divide-y divide-border border-b border-border">
+                {recentEpisodes.map((episode) => (
+                  <EpisodeListRow
+                    key={episode.id}
+                    episode={episode}
+                    showBriefingHeader
+                  />
+                ))}
+              </ul>
+            ) : (
+              <div className="border-b border-border py-8">
+                <p className="text-[15px] font-medium text-foreground">
+                  No episodes yet
+                </p>
+                <p className="mt-1.5 max-w-[440px] text-[13.5px] leading-relaxed text-muted-foreground">
+                  Click New episode on any briefing to generate your first audio
+                  edition, or open a briefing to start one manually.
+                </p>
+              </div>
+            )}
 
             {nextUpcoming && nextUpcomingLabel ? (
               <Link
@@ -261,6 +283,9 @@ export default async function DashboardPage() {
                     briefingId={briefing.id}
                     briefingTitle={briefing.title}
                     scheduleStatus={briefing.schedule?.status ?? null}
+                    activeEpisodeId={
+                      activeEpisodeByBriefing.get(briefing.id) ?? null
+                    }
                   />
                 </li>
               );
