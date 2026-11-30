@@ -64,32 +64,32 @@ export function EpisodeListRow({
               {title}
             </p>
 
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted-foreground">
-              {isActive ? (
-                <span>{getEpisodeStatusMeta(episode.status).description}</span>
-              ) : (
-                <>
-                  {durationLabel ? (
-                    <>
-                      <span className="font-mono tabular-nums text-foreground">
-                        {durationLabel}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                    </>
-                  ) : null}
-                  {episode.sourceCount > 0 ? (
-                    <>
-                      <span>
-                        {episode.sourceCount}{" "}
-                        {episode.sourceCount === 1 ? "source" : "sources"}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                    </>
-                  ) : null}
-                  <span>{coverageLabel}</span>
-                </>
-              )}
-            </div>
+            {isActive ? (
+              <p className="mt-1 truncate text-[12.5px] text-muted-foreground">
+                {getEpisodeStatusMeta(episode.status).description}
+              </p>
+            ) : (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted-foreground">
+                {durationLabel ? (
+                  <>
+                    <span className="font-mono tabular-nums text-foreground">
+                      {durationLabel}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                ) : null}
+                {episode.sourceCount > 0 ? (
+                  <>
+                    <span>
+                      {episode.sourceCount}{" "}
+                      {episode.sourceCount === 1 ? "source" : "sources"}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                ) : null}
+                <span>{coverageLabel}</span>
+              </div>
+            )}
           </div>
         </div>
 
