@@ -152,7 +152,7 @@ export default async function BriefingDetailPage({
         </div>
       </header>
 
-      <PromptCollapsible briefingId={briefing.id} prompt={briefing.prompt} />
+      <PromptCollapsible prompt={briefing.prompt} />
 
       <section aria-labelledby="episodes-heading" className="space-y-4">
         <div className="flex items-baseline justify-between gap-4">
