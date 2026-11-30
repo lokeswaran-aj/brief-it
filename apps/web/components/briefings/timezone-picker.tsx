@@ -35,6 +35,8 @@ export function TimezonePicker({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const listboxId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const listboxRef = useRef<HTMLDivElement>(null);
+  const shouldScrollHighlightedRef = useRef(false);
 
   const normalizedValue = normalizeTimezone(value);
   const normalizedDetected = detectedTimezone
@@ -109,12 +111,24 @@ export function TimezonePicker({
       ? Math.min(highlightedIndex, filteredOptions.length - 1)
       : -1;
 
+  useEffect(() => {
+    if (!open || activeHighlight < 0 || !shouldScrollHighlightedRef.current) {
+      return;
+    }
+    shouldScrollHighlightedRef.current = false;
+    const optionElement = listboxRef.current?.querySelector<HTMLElement>(
+      `[data-option-index="${activeHighlight}"]`,
+    );
+    optionElement?.scrollIntoView({ block: "nearest" });
+  }, [open, activeHighlight]);
+
   function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (filteredOptions.length === 0) {
       return;
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
+      shouldScrollHighlightedRef.current = true;
       setHighlightedIndex((prev) =>
         prev + 1 >= filteredOptions.length ? 0 : prev + 1,
       );
@@ -122,6 +136,7 @@ export function TimezonePicker({
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
+      shouldScrollHighlightedRef.current = true;
       setHighlightedIndex((prev) =>
         prev - 1 < 0 ? filteredOptions.length - 1 : prev - 1,
       );
@@ -194,15 +209,22 @@ export function TimezonePicker({
             onChange={(event) => {
               setQuery(event.target.value);
               setHighlightedIndex(0);
+              listboxRef.current?.scrollTo({ top: 0 });
             }}
             onKeyDown={handleSearchKeyDown}
             placeholder="Search city or UTC offset..."
             aria-label="Search timezone"
+            aria-activedescendant={
+              activeHighlight >= 0
+                ? `${listboxId}-option-${activeHighlight}`
+                : undefined
+            }
             className="h-6 w-full bg-transparent text-[13.5px] text-foreground placeholder:text-muted-foreground outline-none"
           />
         </div>
 
         <div
+          ref={listboxRef}
           id={listboxId}
           role="listbox"
           aria-label="Timezones"
@@ -224,6 +246,8 @@ export function TimezonePicker({
               return (
                 <button
                   key={option.value}
+                  id={`${listboxId}-option-${index}`}
+                  data-option-index={index}
                   type="button"
                   role="option"
                   aria-selected={isSelected}

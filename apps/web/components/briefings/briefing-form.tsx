@@ -328,8 +328,8 @@ export function BriefingForm({
         </h1>
         <p className="mt-1.5 text-[15px] leading-relaxed text-muted-foreground">
           {mode === "create"
-            ? "Set your topic and schedule. New episodes arrive by email."
-            : "Update your topic, schedule, or delivery preferences."}
+            ? "Set your topic and schedule. Episode generation and email delivery are coming soon."
+            : "Update your topic, title, or schedule settings."}
         </p>
       </header>
 
@@ -602,16 +602,17 @@ export function BriefingForm({
                 ) : null}
 
                 <p className="text-[13px] leading-relaxed text-muted-foreground">
-                  Research starts at{" "}
+                  Scheduled for{" "}
                   <span className="font-mono font-medium text-foreground">
                     {formattedTime}
                   </span>
-                  . Your episode arrives by email a few minutes later.
+                  . Episode generation and email delivery are coming soon.
                 </p>
               </div>
             ) : (
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                No recurring schedule. Generate episodes on demand.
+                No recurring schedule. On-demand episode generation is coming
+                soon.
               </p>
             )}
           </div>

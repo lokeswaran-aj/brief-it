@@ -2,7 +2,29 @@
 
 import { useSyncExternalStore } from "react";
 
-const subscribeNoop = () => () => {};
+const CLOCK_REFRESH_INTERVAL_MS = 60_000;
+
+function subscribeToLocalClock(onStoreChange: () => void): () => void {
+  const intervalId = window.setInterval(
+    onStoreChange,
+    CLOCK_REFRESH_INTERVAL_MS,
+  );
+
+  function handleVisibilityOrFocus() {
+    if (document.visibilityState === "visible") {
+      onStoreChange();
+    }
+  }
+
+  document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+  window.addEventListener("focus", handleVisibilityOrFocus);
+
+  return () => {
+    window.clearInterval(intervalId);
+    document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.removeEventListener("focus", handleVisibilityOrFocus);
+  };
+}
 
 function getLocalGreeting(): string {
   const hour = new Date().getHours();
@@ -25,7 +47,7 @@ function getLocalDateLabel(): string {
 
 export function LocalGreeting() {
   const greeting = useSyncExternalStore(
-    subscribeNoop,
+    subscribeToLocalClock,
     getLocalGreeting,
     () => "Welcome",
   );
@@ -34,7 +56,7 @@ export function LocalGreeting() {
 
 export function LocalTodayDate() {
   const dateLabel = useSyncExternalStore(
-    subscribeNoop,
+    subscribeToLocalClock,
     getLocalDateLabel,
     () => "",
   );
