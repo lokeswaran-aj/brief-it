@@ -2,24 +2,28 @@ import { GoogleGenAI } from "@google/genai";
 
 const DEFAULT_GEMINI_TITLE_MODEL = "gemini-3.5-flash-lite";
 const TITLE_TIMEOUT_MS = 4500;
+const MIN_TITLE_LENGTH = 2;
 const MAX_TITLE_LENGTH = 60;
 
 const LEADING_FILLER_PATTERN =
   /^(?:please\s+)?(?:cover|track|follow|give me|summarize|brief me on|i want(?: to know)?(?: about)?|tell me about|daily|weekly|monthly|updates? on|news about|latest on)\s+/i;
 
+const SENTENCE_BREAK_PATTERN =
+  /(?:\r?\n|[!?]+(?:\s+|$)|(?<!\b(?:[A-Za-z]|Dr|Mr|Ms|Mrs|St|vs))\.(?:\s+|$))/;
+
 export function deriveFallbackTitle(prompt: string): string {
-  const cleaned = prompt
-    .replace(/\s+/g, " ")
+  const firstSegment = prompt
     .trim()
-    .split(/[.!?\n]/)[0]
-    ?.replace(LEADING_FILLER_PATTERN, "")
+    .split(SENTENCE_BREAK_PATTERN)[0]
+    ?.replace(/\s+/g, " ")
+    .replace(LEADING_FILLER_PATTERN, "")
     .trim();
 
-  if (!cleaned) {
+  if (!firstSegment || firstSegment.length < MIN_TITLE_LENGTH) {
     return "Personal Briefing";
   }
 
-  const words = cleaned.split(/\s+/);
+  const words = firstSegment.split(/\s+/);
   let candidate = "";
   for (const word of words) {
     const next = candidate ? `${candidate} ${word}` : word;
@@ -32,11 +36,11 @@ export function deriveFallbackTitle(prompt: string): string {
     }
   }
 
-  const finalText = (candidate || cleaned.slice(0, 44))
+  const finalText = (candidate || firstSegment.slice(0, 44))
     .replace(/[,:;\-]+$/, "")
     .trim();
 
-  if (!finalText) {
+  if (finalText.length < MIN_TITLE_LENGTH) {
     return "Personal Briefing";
   }
 
