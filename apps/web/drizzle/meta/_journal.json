@@ -15,6 +15,13 @@
       "when": 1795850301796,
       "tag": "0001_add_briefings_and_schedules",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796057770584,
+      "tag": "0002_add_episodes_and_outbox",
+      "breakpoints": true
     }
   ]
 }
