@@ -382,6 +382,43 @@ export function computeSubsequentRunAt(
   return computeNextRunAt(config, previousRunAt);
 }
 
+/**
+ * Returns the next upcoming run timestamp for display, advancing past stale
+ * `nextRunAt` values if no scheduler process has updated the row yet.
+ */
+export function resolveUpcomingRunAt(
+  schedule: ScheduleLike | null,
+  now: Date = new Date(),
+): Date | null {
+  if (!schedule || schedule.status !== "active") {
+    return null;
+  }
+
+  if (schedule.nextRunAt && schedule.nextRunAt.getTime() > now.getTime()) {
+    return schedule.nextRunAt;
+  }
+
+  if (!isValidIanaTimezone(schedule.timezone)) {
+    return schedule.nextRunAt;
+  }
+
+  if (schedule.frequency === "biweekly" && schedule.nextRunAt) {
+    let candidate = schedule.nextRunAt;
+    for (let step = 0; step < 520 && candidate.getTime() <= now.getTime(); step += 1) {
+      candidate = computeSubsequentRunAt(schedule, candidate);
+    }
+    if (candidate.getTime() > now.getTime()) {
+      return candidate;
+    }
+  }
+
+  try {
+    return computeNextRunAt(schedule, now);
+  } catch {
+    return schedule.nextRunAt;
+  }
+}
+
 export function formatScheduleCadence(config: ScheduleConfig): string {
   const time = formatTime12Hour(config.timeOfDay);
 

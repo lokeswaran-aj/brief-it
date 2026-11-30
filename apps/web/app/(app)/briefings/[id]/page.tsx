@@ -19,6 +19,7 @@ import {
   formatScheduleCadence,
   formatTimezoneCity,
   getLanguageLabel,
+  resolveUpcomingRunAt,
 } from "@/lib/schedules";
 import { cn } from "@/lib/utils";
 
@@ -42,9 +43,10 @@ export default async function BriefingDetailPage({
     ? formatScheduleCadence(schedule)
     : "Manual only";
   const languageLabel = getLanguageLabel(briefing.language);
+  const upcomingRunAt = resolveUpcomingRunAt(schedule);
   const nextRunLabel =
-    schedule && schedule.status === "active"
-      ? formatNextRunDisplay(schedule.nextRunAt, schedule.timezone)
+    schedule && upcomingRunAt
+      ? formatNextRunDisplay(upcomingRunAt, schedule.timezone)
       : null;
 
   return (
