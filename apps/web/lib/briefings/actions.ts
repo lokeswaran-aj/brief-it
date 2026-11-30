@@ -15,11 +15,13 @@ import {
   computeNextRunAt,
   normalizeTimeOfDayForDb,
   normalizeTimezone,
+  resolveUpcomingRunAt,
+  type ScheduleConfig,
+  type ScheduleLike,
   type ScheduleMode,
 } from "@/lib/schedules";
 import {
   countUserBriefings,
-  getUserBriefingById,
   pickNextCoverTheme,
 } from "./queries";
 import {
@@ -52,14 +54,41 @@ function flattenZodFieldErrors(
   return fieldErrors;
 }
 
-function buildSchedulePayload(input: {
-  scheduleMode: ScheduleMode;
-  daysOfWeek: number[];
-  dayOfMonth: number | null;
-  timeOfDay: string;
-  timezone: string;
-  paused?: boolean;
-}) {
+function hasSameScheduleTiming(
+  existing: ScheduleConfig,
+  next: ScheduleConfig,
+): boolean {
+  if (
+    existing.frequency !== next.frequency ||
+    existing.dayOfMonth !== next.dayOfMonth ||
+    normalizeTimeOfDayForDb(existing.timeOfDay) !==
+      normalizeTimeOfDayForDb(next.timeOfDay) ||
+    normalizeTimezone(existing.timezone) !== normalizeTimezone(next.timezone)
+  ) {
+    return false;
+  }
+
+  const existingDays = [...new Set(existing.daysOfWeek)].sort((a, b) => a - b);
+  const nextDays = [...new Set(next.daysOfWeek)].sort((a, b) => a - b);
+  if (existingDays.length !== nextDays.length) {
+    return false;
+  }
+
+  return existingDays.every((day, index) => day === nextDays[index]);
+}
+
+function buildSchedulePayload(
+  input: {
+    scheduleMode: ScheduleMode;
+    daysOfWeek: number[];
+    dayOfMonth: number | null;
+    timeOfDay: string;
+    timezone: string;
+    paused?: boolean;
+  },
+  existingSchedule?: ScheduleLike | null,
+  now: Date = new Date(),
+) {
   if (input.scheduleMode === "manual") {
     return null;
   }
@@ -76,16 +105,29 @@ function buildSchedulePayload(input: {
   const timeOfDay = normalizeTimeOfDayForDb(input.timeOfDay);
   const timezone = normalizeTimezone(input.timezone);
   const status: ScheduleStatus = input.paused ? "paused" : "active";
-  const nextRunAt =
-    status === "active"
-      ? computeNextRunAt({
-          frequency,
-          daysOfWeek,
-          dayOfMonth,
-          timeOfDay,
-          timezone,
-        })
-      : null;
+
+  const timing: ScheduleConfig = {
+    frequency,
+    daysOfWeek,
+    dayOfMonth,
+    timeOfDay,
+    timezone,
+  };
+
+  let nextRunAt: Date | null = null;
+  if (status === "active") {
+    if (
+      existingSchedule &&
+      existingSchedule.status === "active" &&
+      hasSameScheduleTiming(existingSchedule, timing)
+    ) {
+      nextRunAt =
+        resolveUpcomingRunAt(existingSchedule, now) ??
+        computeNextRunAt(timing, now);
+    } else {
+      nextRunAt = computeNextRunAt(timing, now);
+    }
+  }
 
   return {
     frequency,
@@ -95,7 +137,7 @@ function buildSchedulePayload(input: {
     timezone,
     status,
     nextRunAt,
-    pausedAt: status === "paused" ? new Date() : null,
+    pausedAt: status === "paused" ? now : null,
   };
 }
 
@@ -153,13 +195,8 @@ export async function updateBriefingAction(
   rawInput: UpdateBriefingInput,
 ): Promise<BriefingMutationResult> {
   const { user } = await requireSession();
-  const existing = await getUserBriefingById(user.id, briefingId);
-
-  if (!existing) {
-    return { ok: false, error: "Briefing not found." };
-  }
-
   const parsed = updateBriefingSchema.safeParse(rawInput);
+
   if (!parsed.success) {
     return {
       ok: false,
@@ -169,16 +206,41 @@ export async function updateBriefingAction(
   }
 
   const data = parsed.data;
-  const shouldPause =
-    data.paused !== undefined
-      ? data.paused
-      : existing.schedule?.status === "paused";
-  const scheduleValues = buildSchedulePayload({
-    ...data,
-    paused: shouldPause,
-  });
 
-  await db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
+    // Lock the parent briefing row to serialize schedule updates with pause/resume toggles.
+    const [existingBriefing] = await tx
+      .select({ id: briefings.id })
+      .from(briefings)
+      .where(and(eq(briefings.id, briefingId), eq(briefings.userId, user.id)))
+      .limit(1)
+      .for("update");
+
+    if (!existingBriefing) {
+      return null;
+    }
+
+    const [existingSchedule] = await tx
+      .select()
+      .from(schedules)
+      .where(eq(schedules.briefingId, existingBriefing.id))
+      .limit(1)
+      .for("update");
+
+    const now = new Date();
+    const shouldPause =
+      data.paused !== undefined
+        ? data.paused
+        : existingSchedule?.status === "paused";
+    const scheduleValues = buildSchedulePayload(
+      {
+        ...data,
+        paused: shouldPause,
+      },
+      existingSchedule ?? null,
+      now,
+    );
+
     await tx
       .update(briefings)
       .set({
@@ -186,18 +248,23 @@ export async function updateBriefingAction(
         prompt: data.prompt,
         language: data.language,
       })
-      .where(and(eq(briefings.id, existing.id), eq(briefings.userId, user.id)));
+      .where(
+        and(
+          eq(briefings.id, existingBriefing.id),
+          eq(briefings.userId, user.id),
+        ),
+      );
 
     if (!scheduleValues) {
-      if (existing.schedule) {
+      if (existingSchedule) {
         await tx
           .delete(schedules)
-          .where(eq(schedules.briefingId, existing.id));
+          .where(eq(schedules.id, existingSchedule.id));
       }
-      return;
+      return existingBriefing.id;
     }
 
-    if (existing.schedule) {
+    if (existingSchedule) {
       await tx
         .update(schedules)
         .set({
@@ -210,22 +277,28 @@ export async function updateBriefingAction(
           nextRunAt: scheduleValues.nextRunAt,
           pausedAt:
             scheduleValues.status === "paused"
-              ? (existing.schedule.pausedAt ?? new Date())
+              ? (existingSchedule.pausedAt ?? now)
               : null,
         })
-        .where(eq(schedules.id, existing.schedule.id));
+        .where(eq(schedules.id, existingSchedule.id));
     } else {
       await tx.insert(schedules).values({
-        briefingId: existing.id,
+        briefingId: existingBriefing.id,
         ...scheduleValues,
       });
     }
+
+    return existingBriefing.id;
   });
 
+  if (!updated) {
+    return { ok: false, error: "Briefing not found." };
+  }
+
   revalidatePath("/dashboard");
-  revalidatePath(`/briefings/${existing.id}`);
-  revalidatePath(`/briefings/${existing.id}/edit`);
-  return { ok: true, briefingId: existing.id };
+  revalidatePath(`/briefings/${updated}`);
+  revalidatePath(`/briefings/${updated}/edit`);
+  return { ok: true, briefingId: updated };
 }
 
 export async function toggleBriefingScheduleAction(
@@ -233,46 +306,87 @@ export async function toggleBriefingScheduleAction(
   nextStatus: ScheduleStatus,
 ): Promise<ToggleScheduleResult> {
   const { user } = await requireSession();
-  const existing = await getUserBriefingById(user.id, briefingId);
 
-  if (!existing) {
-    return { ok: false, error: "Briefing not found." };
-  }
+  const outcome = await db.transaction(async (tx): Promise<ToggleScheduleResult> => {
+    // Lock the parent briefing row so concurrent edits commit before we compute nextRunAt.
+    const [existingBriefing] = await tx
+      .select({ id: briefings.id })
+      .from(briefings)
+      .where(and(eq(briefings.id, briefingId), eq(briefings.userId, user.id)))
+      .limit(1)
+      .for("update");
 
-  if (!existing.schedule) {
+    if (!existingBriefing) {
+      return { ok: false, error: "Briefing not found." };
+    }
+
+    const [existingSchedule] = await tx
+      .select()
+      .from(schedules)
+      .where(eq(schedules.briefingId, existingBriefing.id))
+      .limit(1)
+      .for("update");
+
+    if (!existingSchedule) {
+      return {
+        ok: false,
+        error: "This briefing is manual only and has no recurring schedule.",
+      };
+    }
+
+    const now = new Date();
+    const nextRunAt =
+      nextStatus === "active"
+        ? existingSchedule.status === "active"
+          ? (resolveUpcomingRunAt(existingSchedule, now) ??
+            computeNextRunAt(
+              {
+                frequency: existingSchedule.frequency,
+                daysOfWeek: existingSchedule.daysOfWeek,
+                dayOfMonth: existingSchedule.dayOfMonth,
+                timeOfDay: existingSchedule.timeOfDay,
+                timezone: existingSchedule.timezone,
+              },
+              now,
+            ))
+          : computeNextRunAt(
+              {
+                frequency: existingSchedule.frequency,
+                daysOfWeek: existingSchedule.daysOfWeek,
+                dayOfMonth: existingSchedule.dayOfMonth,
+                timeOfDay: existingSchedule.timeOfDay,
+                timezone: existingSchedule.timezone,
+              },
+              now,
+            )
+        : null;
+
+    await tx
+      .update(schedules)
+      .set({
+        status: nextStatus,
+        nextRunAt,
+        pausedAt:
+          nextStatus === "paused"
+            ? (existingSchedule.pausedAt ?? now)
+            : null,
+      })
+      .where(eq(schedules.id, existingSchedule.id));
+
     return {
-      ok: false,
-      error: "This briefing is manual only and has no recurring schedule.",
-    };
-  }
-
-  const nextRunAt =
-    nextStatus === "active"
-      ? computeNextRunAt({
-          frequency: existing.schedule.frequency,
-          daysOfWeek: existing.schedule.daysOfWeek,
-          dayOfMonth: existing.schedule.dayOfMonth,
-          timeOfDay: existing.schedule.timeOfDay,
-          timezone: existing.schedule.timezone,
-        })
-      : null;
-
-  await db
-    .update(schedules)
-    .set({
+      ok: true,
       status: nextStatus,
-      nextRunAt,
-      pausedAt: nextStatus === "paused" ? new Date() : null,
-    })
-    .where(eq(schedules.id, existing.schedule.id));
+      nextRunAt: nextRunAt ? nextRunAt.toISOString() : null,
+    };
+  });
+
+  if (!outcome.ok) {
+    return outcome;
+  }
 
   revalidatePath("/dashboard");
-  revalidatePath(`/briefings/${existing.id}`);
-  revalidatePath(`/briefings/${existing.id}/edit`);
+  revalidatePath(`/briefings/${briefingId}`);
+  revalidatePath(`/briefings/${briefingId}/edit`);
 
-  return {
-    ok: true,
-    status: nextStatus,
-    nextRunAt: nextRunAt ? nextRunAt.toISOString() : null,
-  };
+  return outcome;
 }
