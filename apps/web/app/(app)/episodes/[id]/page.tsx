@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ActiveBriefingSync } from "@/app/(app)/active-briefing-context";
 import { PromptCollapsible } from "@/components/briefings/prompt-collapsible";
 import { EpisodeListRow } from "@/components/episodes/episode-list";
 import { EpisodeProgressView } from "@/components/episodes/episode-progress-view";
@@ -39,6 +40,8 @@ export default async function EpisodeDetailPage({
 
   return (
     <div className="space-y-8">
+      <ActiveBriefingSync briefingId={detail.briefing.id} />
+
       <div>
         <Link
           href={`/briefings/${detail.briefing.id}`}
@@ -56,7 +59,7 @@ export default async function EpisodeDetailPage({
 
       <PromptCollapsible
         prompt={detail.episode.promptSnapshot}
-        label="Topic instructions frozen for this episode"
+        label="Topic instructions for this episode"
         defaultOpen={false}
       />
 
@@ -76,7 +79,7 @@ export default async function EpisodeDetailPage({
               href={`/briefings/${detail.briefing.id}`}
               className="text-[13px] font-medium text-primary underline-offset-4 hover:underline"
             >
-              All editions
+              All episodes
             </Link>
           </div>
 

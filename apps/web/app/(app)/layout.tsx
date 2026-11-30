@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/sidebar";
 import { requireSession } from "@/lib/auth-session";
 import { getUserBriefings } from "@/lib/briefings/queries";
+import { ActiveBriefingProvider } from "./active-briefing-context";
 import { AppSidebar } from "./app-sidebar";
 
 export default async function AppLayout({
@@ -27,53 +28,55 @@ export default async function AppLayout({
 
   return (
     <div className="min-h-screen bg-background font-editorial-sans text-foreground">
-      <SidebarProvider
-        defaultOpen={defaultOpen}
-        style={{ "--sidebar-width": "14.5rem" } as CSSProperties}
-      >
-        <AppSidebar
-          user={{
-            name: user.name,
-            email: user.email,
-            image: user.image,
-          }}
-          briefings={userBriefings.map((item) => ({
-            id: item.id,
-            title: item.title,
-            coverTheme: item.coverTheme,
-            isPaused: item.schedule?.status === "paused",
-          }))}
-        />
+      <ActiveBriefingProvider>
+        <SidebarProvider
+          defaultOpen={defaultOpen}
+          style={{ "--sidebar-width": "14.5rem" } as CSSProperties}
+        >
+          <AppSidebar
+            user={{
+              name: user.name,
+              email: user.email,
+              image: user.image,
+            }}
+            briefings={userBriefings.map((item) => ({
+              id: item.id,
+              title: item.title,
+              coverTheme: item.coverTheme,
+              isPaused: item.schedule?.status === "paused",
+            }))}
+          />
 
-        <SidebarInset className="bg-background">
-          <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur-sm md:hidden">
-            <div className="flex items-center gap-2.5">
-              <SidebarTrigger className="-ml-1 text-foreground" />
+          <SidebarInset className="bg-background">
+            <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur-sm md:hidden">
+              <div className="flex items-center gap-2.5">
+                <SidebarTrigger className="-ml-1 text-foreground" />
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center gap-2 text-foreground"
+                >
+                  <ColophonMark className="size-6" />
+                  <span className="font-serif text-[20px] leading-none tracking-[-0.01em]">
+                    Brief-it
+                  </span>
+                </Link>
+              </div>
+
               <Link
-                href="/dashboard"
-                className="inline-flex items-center gap-2 text-foreground"
+                href="/briefings/new"
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
               >
-                <ColophonMark className="size-6" />
-                <span className="font-serif text-[20px] leading-none tracking-[-0.01em]">
-                  Brief-it
-                </span>
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span>New</span>
               </Link>
+            </header>
+
+            <div className="flex-1 px-5 py-7 sm:px-8 lg:px-12 lg:py-12">
+              <div className="mx-auto w-full max-w-[1040px]">{children}</div>
             </div>
-
-            <Link
-              href="/briefings/new"
-              className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              <span>New</span>
-            </Link>
-          </header>
-
-          <div className="flex-1 px-5 py-7 sm:px-8 lg:px-12 lg:py-12">
-            <div className="mx-auto w-full max-w-[1040px]">{children}</div>
-          </div>
-        </SidebarInset>
-      </SidebarProvider>
+          </SidebarInset>
+        </SidebarProvider>
+      </ActiveBriefingProvider>
     </div>
   );
 }

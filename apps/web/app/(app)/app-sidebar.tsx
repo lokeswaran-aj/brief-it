@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/sidebar";
 import type { BriefingCoverTheme } from "@/lib/db/briefing-schema";
 import { cn, getUserInitials } from "@/lib/utils";
+import { useActiveBriefingId } from "./active-briefing-context";
 import { SignOutButton } from "./sign-out-button";
 
 export interface SidebarBriefingItem {
@@ -46,6 +47,7 @@ const navButtonClasses =
 
 export function AppSidebar({ user, briefings }: AppSidebarProps) {
   const pathname = usePathname();
+  const activeBriefingId = useActiveBriefingId();
   const { setOpenMobile } = useSidebar();
   const initials = getUserInitials(user.name, user.email);
 
@@ -137,7 +139,9 @@ export function AppSidebar({ user, briefings }: AppSidebarProps) {
                   {briefings.map((briefing) => {
                     const isCurrent =
                       pathname === `/briefings/${briefing.id}` ||
-                      pathname === `/briefings/${briefing.id}/edit`;
+                      pathname === `/briefings/${briefing.id}/edit` ||
+                      (pathname.startsWith("/episodes/") &&
+                        activeBriefingId === briefing.id);
 
                     return (
                       <SidebarMenuItem key={briefing.id}>
