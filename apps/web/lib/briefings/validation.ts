@@ -113,6 +113,8 @@ export type UpdateBriefingInput = z.infer<typeof updateBriefingSchema>;
 export interface TopicExamplePreset {
   id: string;
   label: string;
+  cardTitle: string;
+  cardSubtitle: string;
   prompt: string;
   coverTheme: "forest" | "slate" | "espresso" | "plum";
 }
@@ -121,6 +123,8 @@ export const TOPIC_EXAMPLES: readonly TopicExamplePreset[] = [
   {
     id: "world-news",
     label: "World news & global politics",
+    cardTitle: "World News",
+    cardSubtitle: "Global headlines & policy",
     prompt:
       "Major international headlines, diplomatic developments, and policy shifts across Europe, Asia, and the Americas. Focus on what actually changed rather than pundit commentary.",
     coverTheme: "plum",
@@ -128,6 +132,8 @@ export const TOPIC_EXAMPLES: readonly TopicExamplePreset[] = [
   {
     id: "markets-finance",
     label: "Markets & personal finance",
+    cardTitle: "Markets & Finance",
+    cardSubtitle: "Rates, stocks & money",
     prompt:
       "Key stock market moves, central bank interest rate decisions, inflation data, and practical personal finance news affecting savings, taxes, and investing.",
     coverTheme: "slate",
@@ -135,6 +141,8 @@ export const TOPIC_EXAMPLES: readonly TopicExamplePreset[] = [
   {
     id: "health-longevity",
     label: "Health, fitness & longevity",
+    cardTitle: "Health & Longevity",
+    cardSubtitle: "Nutrition, sleep & science",
     prompt:
       "New peer-reviewed findings in nutrition, sleep, exercise science, and preventive health. Focus on practical takeaways and skip unproven trends.",
     coverTheme: "espresso",
@@ -142,6 +150,8 @@ export const TOPIC_EXAMPLES: readonly TopicExamplePreset[] = [
   {
     id: "ai-tech",
     label: "AI & technology updates",
+    cardTitle: "AI & Technology",
+    cardSubtitle: "Models, chips & software",
     prompt:
       "Major AI model releases, consumer tech launches, and meaningful shifts in software, chips, and developer tools worth keeping up with.",
     coverTheme: "forest",
@@ -149,8 +159,16 @@ export const TOPIC_EXAMPLES: readonly TopicExamplePreset[] = [
   {
     id: "startups-business",
     label: "Startups & business news",
+    cardTitle: "Startups & Business",
+    cardSubtitle: "Launches, funding & earnings",
     prompt:
       "Notable company launches, funding rounds, acquisitions, and earnings highlights across technology and consumer brands.",
     coverTheme: "slate",
   },
+] as const;
+
+export const DASHBOARD_STARTER_IDS = [
+  "ai-tech",
+  "markets-finance",
+  "health-longevity",
 ] as const;

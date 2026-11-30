@@ -11,14 +11,12 @@ import { cn } from "@/lib/utils";
 interface ScheduleStatusButtonProps {
   briefingId: string;
   status: ScheduleStatus;
-  compact?: boolean;
   className?: string;
 }
 
 export function ScheduleStatusButton({
   briefingId,
   status,
-  compact = false,
   className,
 }: ScheduleStatusButtonProps) {
   const router = useRouter();
@@ -55,13 +53,10 @@ export function ScheduleStatusButton({
       <Button
         type="button"
         variant="outline"
-        size={compact ? "sm" : "default"}
         onClick={handleToggle}
         disabled={isPending}
         className={cn(
-          compact
-            ? "h-8 rounded-lg border-border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-none hover:bg-secondary"
-            : "h-10 rounded-lg border-input bg-background px-4 text-[14px] font-medium text-foreground shadow-none hover:bg-secondary",
+          "h-10 rounded-lg border-input bg-background px-4 text-[14px] font-medium text-foreground shadow-none hover:bg-secondary",
           className,
         )}
       >

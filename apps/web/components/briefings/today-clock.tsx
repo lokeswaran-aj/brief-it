@@ -39,8 +39,8 @@ export function LocalTodayDate() {
     () => "",
   );
   return (
-    <p className="mt-1 min-h-[21px] text-[14px] text-muted-foreground">
+    <span className="text-[14px] leading-[1.2] text-muted-foreground">
       {dateLabel}
-    </p>
+    </span>
   );
 }
