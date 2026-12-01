@@ -9,9 +9,21 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 from brief_it_worker.config import WorkerSettings
+
+
+def _is_dedicated_test_dbname(db_name: str) -> bool:
+    return db_name == "test" or db_name.endswith("_test")
+
+
+def _effective_conn_target(conninfo: dict[str, Any]) -> tuple[str | None, str, str]:
+    host = str(conninfo.get("hostaddr") or conninfo.get("host") or "").strip() or None
+    port = str(conninfo.get("port") or "5432").strip()
+    dbname = str(conninfo.get("dbname") or "").strip()
+    return (host, port, dbname)
 
 
 def validate_test_database_url(
@@ -34,11 +46,16 @@ def validate_test_database_url(
             f"TEST_DATABASE_URL must use a postgresql:// scheme, got {parsed.scheme!r}."
         )
 
-    db_name = parsed.path.lstrip("/")
+    try:
+        conninfo = conninfo_to_dict(cleaned)
+    except psycopg.Error as exc:
+        raise ValueError(f"TEST_DATABASE_URL is not a valid libpq connection URI: {exc}") from exc
+
+    db_name = str(conninfo.get("dbname") or "").strip()
     if not db_name:
         raise ValueError("TEST_DATABASE_URL must specify a database name.")
 
-    if db_name != "test" and not db_name.endswith("_test"):
+    if not _is_dedicated_test_dbname(db_name):
         raise ValueError(
             "TEST_DATABASE_URL must target a dedicated test database named 'test' or "
             f"ending in '_test' (got {db_name!r}); refusing to touch an application database."
@@ -46,12 +63,14 @@ def validate_test_database_url(
 
     app_cleaned = (app_database_url or "").strip()
     if app_cleaned:
-        app_parsed = urlparse(app_cleaned)
-        app_db_name = app_parsed.path.lstrip("/")
+        try:
+            app_conninfo = conninfo_to_dict(app_cleaned)
+        except psycopg.Error:
+            app_conninfo = None
+
         same_target = cleaned == app_cleaned or (
-            parsed.hostname == app_parsed.hostname
-            and (parsed.port or 5432) == (app_parsed.port or 5432)
-            and db_name == app_db_name
+            app_conninfo is not None
+            and _effective_conn_target(conninfo) == _effective_conn_target(app_conninfo)
         )
         if same_target:
             raise ValueError(
@@ -77,13 +96,22 @@ def get_test_database_url() -> str:
 def pg_database_url() -> str:
     url = get_test_database_url()
     connect_error: str | None = None
+    connected_db = ""
     try:
         with psycopg.connect(url, connect_timeout=2) as conn, conn.cursor() as cur:
-            cur.execute("SELECT 1")
+            cur.execute("SELECT current_database()")
+            row = cur.fetchone()
+            connected_db = str(row[0]) if row else ""
     except psycopg.Error as exc:
         connect_error = f"PostgreSQL unavailable at TEST_DATABASE_URL: {exc}"
     if connect_error is not None:
         pytest.fail(connect_error, pytrace=False)
+    if not _is_dedicated_test_dbname(connected_db):
+        pytest.fail(
+            f"TEST_DATABASE_URL connected to non-test database {connected_db!r}; "
+            "refusing to run integration tests.",
+            pytrace=False,
+        )
     return url
 
 

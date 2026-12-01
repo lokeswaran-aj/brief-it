@@ -107,10 +107,16 @@ def test_validate_test_database_url_requires_dedicated_test_database() -> None:
             "postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it"
         )
 
+    # libpq query parameter overrides the URL path and must also be caught.
+    with pytest.raises(ValueError, match="ending in '_test'"):
+        validate_test_database_url(
+            "postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it_test?dbname=brief_it"
+        )
+
     with pytest.raises(ValueError, match="same database as DATABASE_URL"):
         validate_test_database_url(
             "postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it_test",
-            app_database_url="postgresql://other:pw@127.0.0.1:5432/brief_it_test",
+            app_database_url="postgresql://other:pw@127.0.0.1:5432/ignored?dbname=brief_it_test",
         )
 
     valid_url = "postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it_test"
@@ -120,4 +126,13 @@ def test_validate_test_database_url_requires_dedicated_test_database() -> None:
             app_database_url="postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it",
         )
         == valid_url
+    )
+
+    query_test_url = "postgresql://brief_it:brief_it_local@127.0.0.1:5432/?dbname=brief_it_test"
+    assert (
+        validate_test_database_url(
+            query_test_url,
+            app_database_url="postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it",
+        )
+        == query_test_url
     )

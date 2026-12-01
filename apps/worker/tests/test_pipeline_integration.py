@@ -11,6 +11,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from brief_it_worker import pipeline as pipeline_module
 from brief_it_worker.config import WorkerSettings
 from brief_it_worker.dispatcher import (
     claim_pending_requests,
@@ -808,6 +809,163 @@ def test_expired_running_attempt_is_not_restarted_under_same_claim(
     assert _fetch_episode(database_url, episode_id)["error_code"] == "MAX_ATTEMPTS_EXHAUSTED"
 
 
+def _wait_until_session_blocks_waiter(
+    cur: psycopg.Cursor[dict[str, Any]],
+    *,
+    timeout_seconds: float = 5.0,
+) -> bool:
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        # Refresh PostgreSQL's per-transaction stats snapshot so newly blocked
+        # sessions appear in pg_stat_activity while this transaction holds its lock.
+        cur.execute("SELECT pg_stat_clear_snapshot()")
+        cur.execute(
+            """
+            SELECT 1
+            FROM pg_stat_activity
+            WHERE pid <> pg_backend_pid()
+              AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            LIMIT 1
+            """
+        )
+        if cur.fetchone() is not None:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_claim_lease_starts_after_episode_lock_wait(
+    db_sandbox: dict[str, Any],
+    test_settings: WorkerSettings,
+) -> None:
+    database_url: str = db_sandbox["database_url"]
+    short_settings = replace(test_settings, dispatch_lease_seconds=20)
+    episode_id, request_id = insert_queued_episode(
+        database_url,
+        user_id=db_sandbox["user_id"],
+        briefing_id=db_sandbox["briefing_id"],
+    )
+
+    lock_acquired = threading.Event()
+    dispatcher_blocked = threading.Event()
+    release_boundary: list[datetime] = []
+
+    def hold_episode_lock() -> None:
+        with (
+            psycopg.connect(database_url, row_factory=dict_row) as conn,
+            conn.transaction(),
+            conn.cursor() as cur,
+        ):
+            cur.execute("SELECT id FROM episodes WHERE id = %s FOR UPDATE", (episode_id,))
+            lock_acquired.set()
+            if _wait_until_session_blocks_waiter(cur):
+                dispatcher_blocked.set()
+            release_boundary.append(datetime.now(UTC))
+
+    locker = threading.Thread(target=hold_episode_lock)
+    locker.start()
+    assert lock_acquired.wait(timeout=5)
+
+    try:
+        with psycopg.connect(database_url, row_factory=dict_row) as conn:
+            claimed = claim_pending_requests(conn, short_settings)
+    finally:
+        locker.join(timeout=5)
+
+    assert dispatcher_blocked.is_set()
+    assert any(item.id == request_id for item in claimed)
+    req = _fetch_requests(database_url, episode_id)[0]
+    assert req["lease_expires_at"] is not None
+    lease_started_at = req["lease_expires_at"] - timedelta(
+        seconds=short_settings.dispatch_lease_seconds
+    )
+    assert lease_started_at >= release_boundary[0]
+
+
+def test_superseded_lease_refresh_skips_provider_call(
+    db_sandbox: dict[str, Any],
+    test_settings: WorkerSettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url: str = db_sandbox["database_url"]
+    episode_id, request_id = insert_queued_episode(
+        database_url,
+        user_id=db_sandbox["user_id"],
+        briefing_id=db_sandbox["briefing_id"],
+    )
+
+    published: list[tuple[str, dict[str, Any], str]] = []
+    dispatch_outbox_once(
+        lambda name, kwargs, task_id: published.append((name, kwargs, task_id)),
+        settings=test_settings,
+        database_url=database_url,
+    )
+    task_id = next(p[2] for p in published if p[1]["request_id"] == str(request_id))
+
+    real_refresh = pipeline_module._refresh_execution_lease
+
+    def supersede_then_refresh(
+        conn: psycopg.Connection[dict[str, Any]],
+        prepared: Any,
+        settings: WorkerSettings,
+    ) -> bool:
+        # Simulate reconciliation timing out the attempt after prepare commits.
+        with (
+            psycopg.connect(database_url, row_factory=dict_row) as rec_conn,
+            rec_conn.transaction(),
+            rec_conn.cursor() as cur,
+        ):
+            cur.execute(
+                """
+                UPDATE episode_attempts
+                SET status = 'timed_out', finished_at = now()
+                WHERE id = %s
+                """,
+                (prepared.attempt_id,),
+            )
+            cur.execute(
+                """
+                UPDATE generation_requests
+                SET status = 'pending',
+                    celery_task_id = NULL,
+                    lease_expires_at = NULL
+                WHERE id = %s
+                """,
+                (request_id,),
+            )
+        return real_refresh(conn, prepared, settings)
+
+    monkeypatch.setattr(pipeline_module, "_refresh_execution_lease", supersede_then_refresh)
+
+    class CountingResearchProvider(FixtureResearchProvider):
+        def __init__(self) -> None:
+            super().__init__(stage_delay_seconds=0.0)
+            self.calls = 0
+
+        def run(self, context: EpisodeContext):  # type: ignore[override]
+            self.calls += 1
+            return super().run(context)
+
+    research_provider = CountingResearchProvider()
+    outcome = execute_stage_request(
+        request_id,
+        "research",
+        providers=PipelineProviders(
+            research=research_provider,
+            script=FixtureScriptProvider(stage_delay_seconds=0.0),
+            audio=FixtureAudioProvider(stage_delay_seconds=0.0),
+        ),
+        settings=test_settings,
+        database_url=database_url,
+        celery_task_id=task_id,
+    )
+
+    assert outcome.outcome == "skipped"
+    assert outcome.reason == "superseded_before_execution"
+    assert research_provider.calls == 0
+    assert _fetch_requests(database_url, episode_id)[0]["status"] == "pending"
+
+
 def test_execution_lease_starts_after_lock_wait_and_prepare_commit(
     db_sandbox: dict[str, Any],
     test_settings: WorkerSettings,
@@ -829,7 +987,8 @@ def test_execution_lease_starts_after_lock_wait_and_prepare_commit(
     task_id = next(p[2] for p in published if p[1]["request_id"] == str(request_id))
 
     lock_acquired = threading.Event()
-    lock_released_at: list[datetime] = []
+    worker_blocked = threading.Event()
+    release_boundary: list[datetime] = []
 
     def hold_episode_lock() -> None:
         with (
@@ -839,8 +998,9 @@ def test_execution_lease_starts_after_lock_wait_and_prepare_commit(
         ):
             cur.execute("SELECT id FROM episodes WHERE id = %s FOR UPDATE", (episode_id,))
             lock_acquired.set()
-            time.sleep(0.5)
-            lock_released_at.append(datetime.now(UTC))
+            if _wait_until_session_blocks_waiter(cur):
+                worker_blocked.set()
+            release_boundary.append(datetime.now(UTC))
 
     observed_lease: list[datetime] = []
     observed_attempt_count: list[int] = []
@@ -873,12 +1033,15 @@ def test_execution_lease_starts_after_lock_wait_and_prepare_commit(
         locker.join(timeout=5)
 
     assert outcome.outcome == "succeeded"
+    assert worker_blocked.is_set()
     assert observed_attempt_count == [1]
     assert len(observed_lease) == 1
-    assert len(lock_released_at) == 1
-    # Execution lease must start after lock release and preparation commit.
-    remaining_seconds = (observed_lease[0] - lock_released_at[0]).total_seconds()
-    assert remaining_seconds >= short_settings.execution_lease_seconds - 1.0
+    assert len(release_boundary) == 1
+    # Execution lease must start no earlier than the lock-release boundary.
+    lease_started_at = observed_lease[0] - timedelta(
+        seconds=short_settings.execution_lease_seconds
+    )
+    assert lease_started_at >= release_boundary[0]
 
 
 def test_migration_0003_db_constraints_enforced(db_sandbox: dict[str, Any]) -> None:
