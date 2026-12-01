@@ -589,11 +589,10 @@ def dispatch_outbox_once(
 ) -> DispatchSummary:
     """Run one reconciliation + pending-claim + broker-publish pass."""
     active_settings = settings or get_settings()
-    current_time = now or datetime.now(UTC)
 
     with db_connection(database_url) as conn:
-        reconciled = reconcile_stalled_requests(conn, active_settings, now=current_time)
-        claimed = claim_pending_requests(conn, active_settings, now=current_time)
+        reconciled = reconcile_stalled_requests(conn, active_settings, now=now)
+        claimed = claim_pending_requests(conn, active_settings, now=now)
 
         dispatched = 0
         broker_failures = 0
@@ -618,7 +617,7 @@ def dispatch_outbox_once(
                     conn,
                     req,
                     active_settings,
-                    now=datetime.now(UTC) if now is None else current_time,
+                    now=datetime.now(UTC) if now is None else now,
                 )
             else:
                 dispatched += 1
@@ -626,7 +625,7 @@ def dispatch_outbox_once(
                     conn,
                     req,
                     active_settings,
-                    now=datetime.now(UTC) if now is None else current_time,
+                    now=datetime.now(UTC) if now is None else now,
                 )
 
     return DispatchSummary(

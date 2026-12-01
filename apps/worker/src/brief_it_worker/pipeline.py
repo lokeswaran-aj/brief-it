@@ -531,18 +531,37 @@ def _refresh_execution_lease(
     prepared: _PreparedStageRun,
     settings: WorkerSettings,
 ) -> bool:
-    """Reset the execution lease after preparation commits; return False if superseded."""
-    refreshed_at = datetime.now(UTC)
-    lease_expires_at = refreshed_at + timedelta(seconds=settings.execution_lease_seconds)
+    """Reset the execution lease after prepare commits; return False if expired or superseded."""
     with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT status, celery_task_id, lease_expires_at
+            FROM generation_requests
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (prepared.request_id,),
+        )
+        req = cur.fetchone()
+        refreshed_at = datetime.now(UTC)
+        if (
+            req is None
+            or req["status"] != "dispatched"
+            or req["celery_task_id"] != prepared.celery_task_id
+            or req["lease_expires_at"] is None
+            or req["lease_expires_at"] <= refreshed_at
+        ):
+            return False
+
+        lease_expires_at = refreshed_at + timedelta(
+            seconds=settings.execution_lease_seconds
+        )
         cur.execute(
             """
             UPDATE generation_requests
             SET lease_expires_at = %s,
                 updated_at = %s
             WHERE id = %s
-              AND status = 'dispatched'
-              AND celery_task_id IS NOT DISTINCT FROM %s
               AND EXISTS (
                   SELECT 1
                   FROM episode_attempts
@@ -554,7 +573,6 @@ def _refresh_execution_lease(
                 lease_expires_at,
                 refreshed_at,
                 prepared.request_id,
-                prepared.celery_task_id,
                 prepared.attempt_id,
             ),
         )
