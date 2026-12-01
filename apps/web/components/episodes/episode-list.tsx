@@ -21,15 +21,18 @@ export function EpisodeListRow({
   episode,
   showBriefingHeader = false,
 }: EpisodeRowProps) {
-  const title = getEpisodeDisplayTitle(episode);
+  const timeZone = episode.briefingTimezone ?? "UTC";
+  const title = getEpisodeDisplayTitle(episode, { timeZone });
   const durationLabel = formatEpisodeDuration(episode.audioDurationSeconds);
   const coverageLabel = formatCoverageWindow(
     episode.coverageStartAt,
     episode.coverageEndAt,
+    { timeZone },
   );
   const isActive = isEpisodeActiveStatus(episode.status);
   const dateLabel = formatEpisodeDate(episode.readyAt ?? episode.createdAt, {
     includeTime: isActive,
+    timeZone,
   });
 
   return (

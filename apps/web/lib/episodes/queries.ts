@@ -3,6 +3,7 @@ import { isUuid } from "@/lib/briefings/queries";
 import { db } from "@/lib/db";
 import {
   briefings,
+  schedules,
   type BriefingCoverTheme,
 } from "@/lib/db/briefing-schema";
 import {
@@ -21,6 +22,7 @@ export interface EpisodeListItem {
   briefingId: string;
   briefingTitle: string;
   briefingCoverTheme: BriefingCoverTheme;
+  briefingTimezone: string | null;
   triggerType: EpisodeRecord["triggerType"];
   status: EpisodeRecord["status"];
   headline: string | null;
@@ -39,6 +41,7 @@ export interface UserEpisodeDetail {
     id: string;
     title: string;
     coverTheme: BriefingCoverTheme;
+    timezone: string | null;
   };
   sources: EpisodeSourceRecord[];
   latestRequestStatus: GenerationRequestStatus | null;
@@ -58,9 +61,11 @@ export async function getUserEpisodeDetail(
       briefingId: briefings.id,
       briefingTitle: briefings.title,
       briefingCoverTheme: briefings.coverTheme,
+      briefingTimezone: schedules.timezone,
     })
     .from(episodes)
     .innerJoin(briefings, eq(briefings.id, episodes.briefingId))
+    .leftJoin(schedules, eq(schedules.briefingId, briefings.id))
     .where(and(eq(episodes.id, episodeId), eq(episodes.userId, userId)))
     .limit(1);
 
@@ -89,6 +94,7 @@ export async function getUserEpisodeDetail(
       id: row.briefingId,
       title: row.briefingTitle,
       coverTheme: row.briefingCoverTheme,
+      timezone: row.briefingTimezone ?? null,
     },
     sources,
     latestRequestStatus: latestRequests[0]?.status ?? null,
@@ -105,6 +111,7 @@ export function serializeEpisodeDetail(
     briefingId: episode.briefingId,
     briefingTitle: briefing.title,
     briefingCoverTheme: briefing.coverTheme,
+    briefingTimezone: briefing.timezone,
     triggerType: episode.triggerType,
     scheduledFor: episode.scheduledFor
       ? episode.scheduledFor.toISOString()
@@ -200,6 +207,7 @@ export async function getBriefingEpisodes(
       briefingId: episodes.briefingId,
       briefingTitle: briefings.title,
       briefingCoverTheme: briefings.coverTheme,
+      briefingTimezone: schedules.timezone,
       triggerType: episodes.triggerType,
       status: episodes.status,
       headline: episodes.headline,
@@ -212,8 +220,9 @@ export async function getBriefingEpisodes(
     })
     .from(episodes)
     .innerJoin(briefings, eq(briefings.id, episodes.briefingId))
+    .leftJoin(schedules, eq(schedules.briefingId, briefings.id))
     .where(and(...conditions))
-    .orderBy(desc(episodes.createdAt))
+    .orderBy(desc(episodes.createdAt), desc(episodes.id))
     .limit(options?.limit ?? 25);
 
   const sourceCounts = await getSourceCountsByEpisodeIds(
@@ -222,6 +231,7 @@ export async function getBriefingEpisodes(
 
   return rows.map((row) => ({
     ...row,
+    briefingTimezone: row.briefingTimezone ?? null,
     sourceCount: sourceCounts.get(row.id) ?? 0,
   }));
 }
@@ -236,6 +246,7 @@ export async function getUserRecentEpisodes(
       briefingId: episodes.briefingId,
       briefingTitle: briefings.title,
       briefingCoverTheme: briefings.coverTheme,
+      briefingTimezone: schedules.timezone,
       triggerType: episodes.triggerType,
       status: episodes.status,
       headline: episodes.headline,
@@ -248,8 +259,9 @@ export async function getUserRecentEpisodes(
     })
     .from(episodes)
     .innerJoin(briefings, eq(briefings.id, episodes.briefingId))
+    .leftJoin(schedules, eq(schedules.briefingId, briefings.id))
     .where(eq(episodes.userId, userId))
-    .orderBy(desc(episodes.createdAt))
+    .orderBy(desc(episodes.createdAt), desc(episodes.id))
     .limit(limit);
 
   const sourceCounts = await getSourceCountsByEpisodeIds(
@@ -258,6 +270,7 @@ export async function getUserRecentEpisodes(
 
   return rows.map((row) => ({
     ...row,
+    briefingTimezone: row.briefingTimezone ?? null,
     sourceCount: sourceCounts.get(row.id) ?? 0,
   }));
 }

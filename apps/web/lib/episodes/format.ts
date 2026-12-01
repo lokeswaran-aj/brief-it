@@ -25,6 +25,7 @@ export interface EpisodeStatusSnapshot {
   briefingId: string;
   briefingTitle: string;
   briefingCoverTheme: BriefingCoverTheme;
+  briefingTimezone: string | null;
   triggerType: EpisodeTriggerType;
   scheduledFor: string | null;
   promptSnapshot: string;
@@ -148,14 +149,56 @@ export function formatMaxDurationLabel(maxDurationSeconds: number): string {
   return `Up to ${minutes} min`;
 }
 
+export function getSafeTimeZone(timeZone?: string | null): string {
+  const candidate = timeZone?.trim();
+  if (!candidate) {
+    return "UTC";
+  }
+
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: candidate }).format(
+      new Date(0),
+    );
+    return candidate;
+  } catch {
+    return "UTC";
+  }
+}
+
+function getDatePartsInTimeZone(
+  date: Date,
+  timeZone: string,
+): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(date);
+
+  let year = 0;
+  let month = 0;
+  let day = 0;
+
+  for (const part of parts) {
+    if (part.type === "year") year = Number(part.value);
+    else if (part.type === "month") month = Number(part.value);
+    else if (part.type === "day") day = Number(part.value);
+  }
+
+  return { year, month, day };
+}
+
 export function formatEpisodeDate(
   value: Date | string,
-  options?: { includeTime?: boolean },
+  options?: { includeTime?: boolean; timeZone?: string | null },
 ): string {
   const date = typeof value === "string" ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) {
     return "";
   }
+
+  const timeZone = getSafeTimeZone(options?.timeZone);
 
   if (options?.includeTime) {
     return new Intl.DateTimeFormat("en-US", {
@@ -163,6 +206,7 @@ export function formatEpisodeDate(
       day: "numeric",
       hour: "numeric",
       minute: "2-digit",
+      timeZone,
     }).format(date);
   }
 
@@ -170,29 +214,78 @@ export function formatEpisodeDate(
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone,
   }).format(date);
+}
+
+export function formatSourceDate(
+  value: Date | string | null,
+  options?: { timeZone?: string | null },
+): string | null {
+  if (!value) {
+    return null;
+  }
+
+  const date = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  const timeZone = getSafeTimeZone(options?.timeZone);
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone,
+  }).format(date);
+}
+
+export function formatIsoDateOnly(dateOnly: string | null): string | null {
+  if (!dateOnly) {
+    return null;
+  }
+
+  const parts = dateOnly.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) {
+    return dateOnly;
+  }
+
+  const utcDate = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(utcDate);
 }
 
 export function formatCoverageWindow(
   startValue: Date | string,
   endValue: Date | string,
+  options?: { timeZone?: string | null },
 ): string {
-  const start = typeof startValue === "string" ? new Date(startValue) : startValue;
+  const start =
+    typeof startValue === "string" ? new Date(startValue) : startValue;
   const end = typeof endValue === "string" ? new Date(endValue) : endValue;
 
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
     return "";
   }
 
-  const sameYear = start.getFullYear() === end.getFullYear();
-  const sameMonth = sameYear && start.getMonth() === end.getMonth();
-  const sameDay = sameMonth && start.getDate() === end.getDate();
+  const timeZone = getSafeTimeZone(options?.timeZone);
+  const startParts = getDatePartsInTimeZone(start, timeZone);
+  const endParts = getDatePartsInTimeZone(end, timeZone);
+
+  const sameYear = startParts.year === endParts.year;
+  const sameMonth = sameYear && startParts.month === endParts.month;
+  const sameDay = sameMonth && startParts.day === endParts.day;
 
   if (sameDay) {
     return new Intl.DateTimeFormat("en-US", {
       month: "short",
       day: "numeric",
       year: "numeric",
+      timeZone,
     }).format(end);
   }
 
@@ -200,31 +293,37 @@ export function formatCoverageWindow(
     const startFormatted = new Intl.DateTimeFormat("en-US", {
       month: "short",
       day: "numeric",
+      timeZone,
     }).format(start);
 
-    return `${startFormatted} to ${end.getDate()}, ${end.getFullYear()}`;
+    return `${startFormatted} to ${endParts.day}, ${endParts.year}`;
   }
 
   const startFormatted = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     ...(sameYear ? {} : { year: "numeric" }),
+    timeZone,
   }).format(start);
 
   const endFormatted = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone,
   }).format(end);
 
   return `${startFormatted} to ${endFormatted}`;
 }
 
-export function getEpisodeDisplayTitle(episode: {
-  headline: string | null;
-  status: EpisodeStatus;
-  createdAt: Date | string;
-}): string {
+export function getEpisodeDisplayTitle(
+  episode: {
+    headline: string | null;
+    status: EpisodeStatus;
+    createdAt: Date | string;
+  },
+  options?: { timeZone?: string | null },
+): string {
   const trimmedHeadline = episode.headline?.trim();
   if (trimmedHeadline) {
     return trimmedHeadline;
@@ -234,11 +333,13 @@ export function getEpisodeDisplayTitle(episode: {
     typeof episode.createdAt === "string"
       ? new Date(episode.createdAt)
       : episode.createdAt;
+  const timeZone = getSafeTimeZone(options?.timeZone);
   const shortDate = Number.isNaN(date.getTime())
     ? ""
     : new Intl.DateTimeFormat("en-US", {
         month: "short",
         day: "numeric",
+        timeZone,
       }).format(date);
 
   return shortDate ? `${shortDate} episode` : "New episode";

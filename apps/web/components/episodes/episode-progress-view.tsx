@@ -8,12 +8,19 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { BriefingCoverSleeve } from "@/components/briefings/cover-sleeve";
 import { EpisodeStatusBadge } from "@/components/episodes/episode-status-badge";
 import { GenerateEpisodeButton } from "@/components/episodes/generate-episode-button";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import type {
   EpisodePipelineStage,
   EpisodeStatus,
@@ -22,9 +29,12 @@ import {
   formatCoverageWindow,
   formatEpisodeDate,
   formatEpisodeDuration,
+  formatIsoDateOnly,
   formatMaxDurationLabel,
+  formatSourceDate,
   getEpisodeStatusMeta,
   getFailedStageLabel,
+  getSafeTimeZone,
   isEpisodeActiveStatus,
   type EpisodeStatusSnapshot,
 } from "@/lib/episodes/format";
@@ -32,6 +42,29 @@ import { getLanguageLabel } from "@/lib/schedules";
 import { cn } from "@/lib/utils";
 
 const POLL_INTERVAL_MS = 4000;
+
+const subscribeNoop = () => () => {};
+
+function useDisplayTimeZone(preferredTimeZone: string | null): string {
+  const fallbackTimeZone = getSafeTimeZone(preferredTimeZone);
+
+  return useSyncExternalStore(
+    subscribeNoop,
+    () => {
+      if (preferredTimeZone) {
+        return fallbackTimeZone;
+      }
+      try {
+        return getSafeTimeZone(
+          Intl.DateTimeFormat().resolvedOptions().timeZone,
+        );
+      } catch {
+        return "UTC";
+      }
+    },
+    () => fallbackTimeZone,
+  );
+}
 
 interface PipelineStepDefinition {
   key: "queued" | "research" | "script" | "audio";
@@ -125,51 +158,38 @@ function resolveStepState(
 function getStepTimestamp(
   stepKey: PipelineStepDefinition["key"],
   episode: EpisodeStatusSnapshot,
+  timeZone: string,
 ): string | null {
   switch (stepKey) {
     case "queued":
-      return formatEpisodeDate(episode.createdAt, { includeTime: true });
+      return formatEpisodeDate(episode.createdAt, {
+        includeTime: true,
+        timeZone,
+      });
     case "research":
       return episode.researchCompletedAt
-        ? formatEpisodeDate(episode.researchCompletedAt, { includeTime: true })
+        ? formatEpisodeDate(episode.researchCompletedAt, {
+            includeTime: true,
+            timeZone,
+          })
         : null;
     case "script":
       return episode.scriptCompletedAt
-        ? formatEpisodeDate(episode.scriptCompletedAt, { includeTime: true })
+        ? formatEpisodeDate(episode.scriptCompletedAt, {
+            includeTime: true,
+            timeZone,
+          })
         : null;
     case "audio":
       return episode.readyAt
-        ? formatEpisodeDate(episode.readyAt, { includeTime: true })
+        ? formatEpisodeDate(episode.readyAt, { includeTime: true, timeZone })
         : episode.audioCompletedAt
-          ? formatEpisodeDate(episode.audioCompletedAt, { includeTime: true })
+          ? formatEpisodeDate(episode.audioCompletedAt, {
+              includeTime: true,
+              timeZone,
+            })
           : null;
   }
-}
-
-function formatSourceDate(iso: string | null): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(date);
-}
-
-function formatIsoDateOnly(dateOnly: string | null): string | null {
-  if (!dateOnly) return null;
-  const parts = dateOnly.split("-").map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) {
-    return dateOnly;
-  }
-  const utcDate = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(utcDate);
 }
 
 interface EpisodeProgressViewProps {
@@ -183,12 +203,25 @@ export function EpisodeProgressView({
   const [episode, setEpisode] = useState<EpisodeStatusSnapshot>(initialEpisode);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
-  const prevStatusRef = useRef<EpisodeStatus>(initialEpisode.status);
+  const [authExpired, setAuthExpired] = useState(false);
+  const [episodeMissing, setEpisodeMissing] = useState(false);
 
+  const prevStatusRef = useRef<EpisodeStatus>(initialEpisode.status);
+  const requestSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const displayTimeZone = useDisplayTimeZone(episode.briefingTimezone);
   const isActive = isEpisodeActiveStatus(episode.status);
 
   const fetchLatestStatus = useCallback(
     async (options?: { manual?: boolean }) => {
+      const requestSeq = ++requestSeqRef.current;
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       if (options?.manual) {
         setIsRefreshing(true);
       }
@@ -196,16 +229,53 @@ export function EpisodeProgressView({
       try {
         const response = await fetch(`/api/episodes/${episode.id}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
 
+        if (
+          controller.signal.aborted ||
+          requestSeq < appliedSeqRef.current ||
+          requestSeq !== requestSeqRef.current
+        ) {
+          return;
+        }
+
+        if (response.status === 401) {
+          appliedSeqRef.current = requestSeq;
+          setAuthExpired(true);
+          setPollError(null);
+          return;
+        }
+
+        if (response.status === 404) {
+          appliedSeqRef.current = requestSeq;
+          setEpisodeMissing(true);
+          setAuthExpired(false);
+          setPollError("This episode is no longer available.");
+          return;
+        }
+
         if (!response.ok) {
-          if (options?.manual) {
-            setPollError("Could not refresh status right now.");
-          }
+          setPollError(
+            options?.manual
+              ? "Could not refresh status right now."
+              : "Could not check for updates automatically. Retrying shortly, or click Refresh.",
+          );
           return;
         }
 
         const next: EpisodeStatusSnapshot = await response.json();
+        if (
+          controller.signal.aborted ||
+          requestSeq < appliedSeqRef.current ||
+          requestSeq !== requestSeqRef.current
+        ) {
+          return;
+        }
+
+        appliedSeqRef.current = requestSeq;
+        setAuthExpired(false);
+        setEpisodeMissing(false);
         setPollError(null);
         setEpisode(next);
 
@@ -216,12 +286,25 @@ export function EpisodeProgressView({
           router.refresh();
         }
         prevStatusRef.current = next.status;
-      } catch {
-        if (options?.manual) {
-          setPollError("Network error while checking episode status.");
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          (error instanceof Error && error.name === "AbortError") ||
+          requestSeq !== requestSeqRef.current
+        ) {
+          return;
         }
+
+        setPollError(
+          options?.manual
+            ? "Network error while checking episode status."
+            : "Connection interrupted while checking for updates. Retrying shortly.",
+        );
       } finally {
-        if (options?.manual) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        if (options?.manual && requestSeq === requestSeqRef.current) {
           setIsRefreshing(false);
         }
       }
@@ -230,7 +313,13 @@ export function EpisodeProgressView({
   );
 
   useEffect(() => {
-    if (!isActive) {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isActive || authExpired || episodeMissing) {
       return;
     }
 
@@ -251,12 +340,13 @@ export function EpisodeProgressView({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [fetchLatestStatus, isActive]);
+  }, [authExpired, episodeMissing, fetchLatestStatus, isActive]);
 
   const statusMeta = getEpisodeStatusMeta(episode.status);
   const coverageLabel = formatCoverageWindow(
     episode.coverageStartAt,
     episode.coverageEndAt,
+    { timeZone: displayTimeZone },
   );
   const languageLabel = getLanguageLabel(episode.language);
   const durationLabel = formatEpisodeDuration(episode.audioDurationSeconds);
@@ -264,6 +354,7 @@ export function EpisodeProgressView({
     durationLabel ?? formatMaxDurationLabel(episode.maxDurationSeconds);
   const createdLabel = formatEpisodeDate(episode.createdAt, {
     includeTime: true,
+    timeZone: displayTimeZone,
   });
 
   const citedSources = episode.sources.filter((source) => source.citedInScript);
@@ -361,7 +452,11 @@ export function EpisodeProgressView({
           <ol className="mt-6 space-y-4">
             {PIPELINE_STEPS.map((step, index) => {
               const stepState = resolveStepState(step.key, episode);
-              const stepTime = getStepTimestamp(step.key, episode);
+              const stepTime = getStepTimestamp(
+                step.key,
+                episode,
+                displayTimeZone,
+              );
 
               return (
                 <li
@@ -424,10 +519,30 @@ export function EpisodeProgressView({
             })}
           </ol>
 
-          <p className="mt-6 border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
-            You can leave this page anytime. This link updates automatically as
-            each step finishes.
-          </p>
+          {authExpired ? (
+            <div
+              role="alert"
+              className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"
+            >
+              <p className="text-[13px] leading-relaxed text-destructive">
+                Your session expired. Sign in again to keep following progress.
+              </p>
+              <Link
+                href="/sign-in"
+                className={cn(
+                  buttonVariants({ variant: "default", size: "sm" }),
+                  "h-8 rounded-lg bg-primary px-3.5 text-[12.5px] font-medium text-primary-foreground hover:bg-primary-hover",
+                )}
+              >
+                Sign in
+              </Link>
+            </div>
+          ) : (
+            <p className="mt-6 border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
+              You can leave this page anytime. This link updates automatically
+              as each step finishes.
+            </p>
+          )}
 
           {pollError ? (
             <p role="alert" className="mt-3 text-[12.5px] text-destructive">
@@ -553,7 +668,9 @@ export function EpisodeProgressView({
 
           <ol className="divide-y divide-border border-y border-border">
             {displaySources.map((source) => {
-              const publishedLabel = formatSourceDate(source.publishedAt);
+              const publishedLabel = formatSourceDate(source.publishedAt, {
+                timeZone: displayTimeZone,
+              });
               const eventLabel = formatIsoDateOnly(source.eventDate);
               const outlet = source.publisher || source.domain;
 
