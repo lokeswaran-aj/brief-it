@@ -18,5 +18,73 @@ services:
       retries: 10
       start_period: 5s
 
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+  worker:
+    build:
+      context: ./apps/worker
+    command:
+      [
+        "celery",
+        "-A",
+        "brief_it_worker.celery_app:celery_app",
+        "worker",
+        "--loglevel=info",
+        "--concurrency=2",
+      ]
+    environment:
+      PYTHONPATH: /app/src
+      DATABASE_URL: postgresql://${POSTGRES_USER:-brief_it}:${POSTGRES_PASSWORD:-brief_it_local}@postgres:5432/${POSTGRES_DB:-brief_it}
+      REDIS_URL: redis://redis:6379/0
+      BRIEF_IT_PIPELINE_MODE: ${BRIEF_IT_PIPELINE_MODE:-fixture}
+      BRIEF_IT_FIXTURE_STAGE_DELAY_SECONDS: ${BRIEF_IT_FIXTURE_STAGE_DELAY_SECONDS:-1.5}
+      BRIEF_IT_DISPATCH_INTERVAL_SECONDS: ${BRIEF_IT_DISPATCH_INTERVAL_SECONDS:-3.0}
+    volumes:
+      - ./apps/worker/src:/app/src
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  beat:
+    build:
+      context: ./apps/worker
+    command:
+      [
+        "celery",
+        "-A",
+        "brief_it_worker.celery_app:celery_app",
+        "beat",
+        "--loglevel=info",
+        "--schedule=/tmp/celerybeat-schedule",
+      ]
+    environment:
+      PYTHONPATH: /app/src
+      DATABASE_URL: postgresql://${POSTGRES_USER:-brief_it}:${POSTGRES_PASSWORD:-brief_it_local}@postgres:5432/${POSTGRES_DB:-brief_it}
+      REDIS_URL: redis://redis:6379/0
+      BRIEF_IT_PIPELINE_MODE: ${BRIEF_IT_PIPELINE_MODE:-fixture}
+      BRIEF_IT_DISPATCH_INTERVAL_SECONDS: ${BRIEF_IT_DISPATCH_INTERVAL_SECONDS:-3.0}
+    volumes:
+      - ./apps/worker/src:/app/src
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   postgres_data:
+  redis_data:
