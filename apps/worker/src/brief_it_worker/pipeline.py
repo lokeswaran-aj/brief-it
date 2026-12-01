@@ -145,11 +145,8 @@ def _prepare_stage_run(
     providers: PipelineProviders,
     settings: WorkerSettings,
     celery_task_id: str | None,
-    now: datetime,
+    now: datetime | None,
 ) -> _PreparedStageRun | StageRunOutcome:
-    execution_lease_expires_at = now + timedelta(
-        seconds=settings.execution_lease_seconds
-    )
     provider_name, model_name, prompt_version = _provider_metadata(
         providers,
         expected_stage,
@@ -207,11 +204,10 @@ def _prepare_stage_run(
                 reason=f"request_{req_status}",
             )
 
-        # Ignore stale duplicate task redeliveries from a previous claim.
-        if (
-            celery_task_id is not None
-            and req["celery_task_id"] is not None
-            and req["celery_task_id"] != celery_task_id
+        # Accept a broker delivery only for an active claim whose task ID matches.
+        if celery_task_id is not None and (
+            req_status not in ("claimed", "dispatched")
+            or req["celery_task_id"] != celery_task_id
         ):
             return StageRunOutcome(
                 outcome="skipped",
@@ -255,6 +251,9 @@ def _prepare_stage_run(
                 reason="episode_not_found",
             )
 
+        # Sample time after acquiring row locks so lock wait does not eat into leases.
+        current_time = now if now is not None else datetime.now(UTC)
+
         if episode["status"] == "failed":
             cur.execute(
                 """
@@ -266,7 +265,7 @@ def _prepare_stage_run(
                     updated_at = %s
                 WHERE id = %s
                 """,
-                (now, now, request_id),
+                (current_time, current_time, request_id),
             )
             return StageRunOutcome(
                 outcome="skipped",
@@ -288,7 +287,7 @@ def _prepare_stage_run(
                     updated_at = %s
                 WHERE id = %s
                 """,
-                (now, now, request_id),
+                (current_time, current_time, request_id),
             )
             if episode["status"] != "ready":
                 ensure_next_stage_request(
@@ -297,7 +296,7 @@ def _prepare_stage_run(
                     completed_stage=stage,
                     priority=int(req["priority"]),
                     max_attempts=int(req["max_attempts"]),
-                    now=now,
+                    now=current_time,
                 )
             return StageRunOutcome(
                 outcome="already_completed",
@@ -307,7 +306,27 @@ def _prepare_stage_run(
                 reason="stage_already_completed",
             )
 
-        # Guard against duplicate concurrent delivery of an actively leased attempt.
+        # Reject broker deliveries whose claim lease already expired; leave
+        # expiration recovery and fresh claiming strictly to reconciliation.
+        lease_expires_at: datetime | None = req["lease_expires_at"]
+        if (
+            celery_task_id is not None
+            and (lease_expires_at is None or lease_expires_at <= current_time)
+        ) or (
+            celery_task_id is None
+            and lease_expires_at is not None
+            and lease_expires_at <= current_time
+        ):
+            return StageRunOutcome(
+                outcome="skipped",
+                request_id=request_id,
+                episode_id=episode_id,
+                stage=stage,
+                reason="lease_expired",
+            )
+
+        # Never start a second attempt while one is running or under the same
+        # claim task ID; expired attempts must be reconciled before a fresh claim.
         cur.execute(
             """
             SELECT id
@@ -318,33 +337,85 @@ def _prepare_stage_run(
             """,
             (request_id,),
         )
-        running_attempt = cur.fetchone()
-        if running_attempt is not None:
-            lease_expires_at: datetime | None = req["lease_expires_at"]
-            if lease_expires_at is not None and lease_expires_at > now:
+        if cur.fetchone() is not None:
+            return StageRunOutcome(
+                outcome="skipped",
+                request_id=request_id,
+                episode_id=episode_id,
+                stage=stage,
+                reason="attempt_already_running",
+            )
+
+        effective_task_id = celery_task_id or req["celery_task_id"]
+        if effective_task_id is not None:
+            cur.execute(
+                """
+                SELECT id
+                FROM episode_attempts
+                WHERE generation_request_id = %s
+                  AND celery_task_id = %s
+                LIMIT 1
+                """,
+                (request_id, effective_task_id),
+            )
+            if cur.fetchone() is not None:
                 return StageRunOutcome(
                     outcome="skipped",
                     request_id=request_id,
                     episode_id=episode_id,
                     stage=stage,
-                    reason="attempt_already_running",
+                    reason="claim_already_attempted",
                 )
+
+        current_attempt_count = int(req["attempt_count"])
+        max_attempts = int(req["max_attempts"])
+        if current_attempt_count >= max_attempts:
             cur.execute(
                 """
-                UPDATE episode_attempts
-                SET status = 'timed_out',
-                    error_code = 'LEASE_EXPIRED',
-                    error_message = 'Stage execution timed out before finishing.',
-                    finished_at = %s
-                WHERE generation_request_id = %s
-                  AND status = 'running'
+                UPDATE generation_requests
+                SET status = 'failed',
+                    completed_at = %s,
+                    lease_expires_at = NULL,
+                    last_error = 'MAX_ATTEMPTS_EXHAUSTED',
+                    updated_at = %s
+                WHERE id = %s
                 """,
-                (now, request_id),
+                (current_time, current_time, request_id),
+            )
+            cur.execute(
+                """
+                UPDATE episodes
+                SET status = 'failed',
+                    failed_stage = %s,
+                    error_code = 'MAX_ATTEMPTS_EXHAUSTED',
+                    error_message = %s,
+                    failed_at = %s,
+                    updated_at = %s
+                WHERE id = %s
+                  AND status NOT IN ('ready', 'failed')
+                """,
+                (
+                    stage,
+                    "Generation stopped after repeated attempts. "
+                    "Start a new episode to try again.",
+                    current_time,
+                    current_time,
+                    episode_id,
+                ),
+            )
+            return StageRunOutcome(
+                outcome="failed",
+                request_id=request_id,
+                episode_id=episode_id,
+                stage=stage,
+                reason="MAX_ATTEMPTS_EXHAUSTED",
             )
 
-        # Ensure attempt_count reflects execution even if invoked directly in tests.
-        effective_attempt_count = max(int(req["attempt_count"]), 1)
-        effective_task_id = celery_task_id or req["celery_task_id"]
+        # Consume one execution attempt only when a worker actually starts work.
+        next_attempt_count = current_attempt_count + 1
+        execution_lease_expires_at = current_time + timedelta(
+            seconds=settings.execution_lease_seconds
+        )
         cur.execute(
             """
             UPDATE generation_requests
@@ -357,11 +428,11 @@ def _prepare_stage_run(
             WHERE id = %s
             """,
             (
-                effective_attempt_count,
-                now,
+                next_attempt_count,
+                current_time,
                 execution_lease_expires_at,
                 effective_task_id,
-                now,
+                current_time,
                 request_id,
             ),
         )
@@ -374,7 +445,7 @@ def _prepare_stage_run(
                 updated_at = %s
             WHERE id = %s
             """,
-            (STAGE_EPISODE_STATUS[stage], now, now, episode_id),
+            (STAGE_EPISODE_STATUS[stage], current_time, current_time, episode_id),
         )
 
         cur.execute(
@@ -414,12 +485,12 @@ def _prepare_stage_run(
                 stage,
                 attempt_number,
                 settings.worker_id,
-                celery_task_id or req["celery_task_id"],
+                effective_task_id,
                 provider_name,
                 model_name,
                 prompt_version,
-                now,
-                now,
+                current_time,
+                current_time,
             ),
         )
         attempt_row = cur.fetchone()
@@ -443,8 +514,8 @@ def _prepare_stage_run(
             episode_id=episode_id,
             stage=stage,
             priority=int(req["priority"]),
-            attempt_count=effective_attempt_count,
-            max_attempts=int(req["max_attempts"]),
+            attempt_count=next_attempt_count,
+            max_attempts=max_attempts,
             attempt_id=attempt_id,
             celery_task_id=effective_task_id,
             context=context,
@@ -452,6 +523,40 @@ def _prepare_stage_run(
             sources=sources,
             script_text=episode["script_text"] or "",
             transcript_text=episode["transcript_text"] or "",
+        )
+
+
+def _refresh_execution_lease(
+    conn: psycopg.Connection[dict[str, Any]],
+    prepared: _PreparedStageRun,
+    settings: WorkerSettings,
+) -> None:
+    """Reset the execution lease after preparation commits so providers get the full window."""
+    refreshed_at = datetime.now(UTC)
+    lease_expires_at = refreshed_at + timedelta(seconds=settings.execution_lease_seconds)
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE generation_requests
+            SET lease_expires_at = %s,
+                updated_at = %s
+            WHERE id = %s
+              AND status = 'dispatched'
+              AND celery_task_id IS NOT DISTINCT FROM %s
+              AND EXISTS (
+                  SELECT 1
+                  FROM episode_attempts
+                  WHERE id = %s
+                    AND status = 'running'
+              )
+            """,
+            (
+                lease_expires_at,
+                refreshed_at,
+                prepared.request_id,
+                prepared.celery_task_id,
+                prepared.attempt_id,
+            ),
         )
 
 
@@ -864,7 +969,6 @@ def execute_stage_request(
     )
     active_settings = settings or get_settings()
     active_providers = providers or build_providers(active_settings)
-    start_time = now or datetime.now(UTC)
 
     with db_connection(database_url) as conn:
         prepared = _prepare_stage_run(
@@ -874,10 +978,13 @@ def execute_stage_request(
             providers=active_providers,
             settings=active_settings,
             celery_task_id=celery_task_id,
-            now=start_time,
+            now=now,
         )
         if isinstance(prepared, StageRunOutcome):
             return prepared
+
+        if now is None:
+            _refresh_execution_lease(conn, prepared, active_settings)
 
     try:
         if prepared.stage == "research":
