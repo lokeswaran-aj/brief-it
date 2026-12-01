@@ -6,8 +6,8 @@ Python + Celery background worker and Postgres outbox dispatcher for Brief-it.
 
 - **No FastAPI bridge:** Next.js writes `episodes` and pending `generation_requests` rows in one Postgres transaction.
 - **Celery Beat dispatcher (`brief_it.tasks.dispatch_pending_requests`):**
-  1. Reconciles expired `claimed` / `dispatched` leases (`generation_requests_lease_idx`) with bounded retries (`max_attempts`) and exponential backoff.
-  2. Claims due `pending` requests (`FOR UPDATE SKIP LOCKED`) and publishes Celery stage tasks to Redis.
+  1. Reconciles expired `claimed` / `dispatched` leases (`generation_requests_lease_idx`): requeues unstarted delivery leases without consuming `attempt_count`, and applies bounded retries (`max_attempts`) with exponential backoff when a running execution attempt times out.
+  2. Claims due `pending` requests (`FOR UPDATE SKIP LOCKED`) and publishes Celery stage tasks to Redis; workers consume `attempt_count` only when stage execution actually starts.
   3. Releases claims without burning `attempt_count` if Redis is temporarily unreachable.
 - **Chained, idempotent stage jobs:**
   1. `brief_it.tasks.run_research` — stores `research_payload` and `episode_sources`, then inserts the `script` outbox request in the same transaction.
@@ -42,9 +42,23 @@ uv run celery -A brief_it_worker.celery_app:celery_app beat --loglevel=info --sc
 
 ## Checks & Tests
 
-From `apps/worker` (with PostgreSQL running and migrated for integration tests):
+Integration tests require an explicit dedicated PostgreSQL test database (`TEST_DATABASE_URL`, database name ending in `_test`) so global outbox sweeps never touch the `brief_it` app database.
+
+Create and migrate `brief_it_test` once (with Postgres running):
+
+```bash
+docker compose exec -T postgres psql -U brief_it -d postgres -c "CREATE DATABASE brief_it_test;"
+(cd apps/web && DATABASE_URL=postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it_test pnpm db:migrate)
+```
+
+From `apps/worker`:
 
 ```bash
 uv run ruff check src tests
-uv run pytest -v
+
+# Unit tests only (no PostgreSQL required)
+uv run pytest -v -m "not integration"
+
+# Full unit + PostgreSQL integration suite
+TEST_DATABASE_URL=postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it_test uv run pytest -v
 ```
