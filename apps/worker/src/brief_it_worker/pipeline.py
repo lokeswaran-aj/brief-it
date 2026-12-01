@@ -530,8 +530,8 @@ def _refresh_execution_lease(
     conn: psycopg.Connection[dict[str, Any]],
     prepared: _PreparedStageRun,
     settings: WorkerSettings,
-) -> None:
-    """Reset the execution lease after preparation commits so providers get the full window."""
+) -> bool:
+    """Reset the execution lease after preparation commits; return False if superseded."""
     refreshed_at = datetime.now(UTC)
     lease_expires_at = refreshed_at + timedelta(seconds=settings.execution_lease_seconds)
     with conn.transaction(), conn.cursor() as cur:
@@ -558,6 +558,7 @@ def _refresh_execution_lease(
                 prepared.attempt_id,
             ),
         )
+        return cur.rowcount == 1
 
 
 def _commit_stage_success(
@@ -983,8 +984,15 @@ def execute_stage_request(
         if isinstance(prepared, StageRunOutcome):
             return prepared
 
-        if now is None:
-            _refresh_execution_lease(conn, prepared, active_settings)
+        if now is None and not _refresh_execution_lease(conn, prepared, active_settings):
+            return StageRunOutcome(
+                outcome="skipped",
+                request_id=prepared.request_id,
+                episode_id=prepared.episode_id,
+                stage=prepared.stage,
+                attempt_id=prepared.attempt_id,
+                reason="superseded_before_execution",
+            )
 
     try:
         if prepared.stage == "research":

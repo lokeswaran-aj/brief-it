@@ -341,9 +341,6 @@ def claim_pending_requests(
 ) -> list[ClaimedRequest]:
     """Claim due pending outbox rows with SKIP LOCKED before publishing to Redis."""
     current_time = now or datetime.now(UTC)
-    claim_lease_expires_at = current_time + timedelta(
-        seconds=settings.dispatch_lease_seconds
-    )
     claimed: list[ClaimedRequest] = []
 
     with conn.transaction(), conn.cursor() as cur:
@@ -479,6 +476,11 @@ def claim_pending_requests(
 
             # Claim the row for broker publication without consuming execution
             # attempt_count; workers increment attempt_count when execution starts.
+            # Sample after locking the episode row so lock wait does not eat into the lease.
+            claim_time = now if now is not None else datetime.now(UTC)
+            claim_lease_expires_at = claim_time + timedelta(
+                seconds=settings.dispatch_lease_seconds
+            )
             task_id = str(uuid4())
             current_attempt_count = int(req["attempt_count"])
             cur.execute(
@@ -494,10 +496,10 @@ def claim_pending_requests(
                     """,
                 (
                     settings.worker_id,
-                    current_time,
+                    claim_time,
                     claim_lease_expires_at,
                     task_id,
-                    current_time,
+                    claim_time,
                     request_id,
                 ),
             )
