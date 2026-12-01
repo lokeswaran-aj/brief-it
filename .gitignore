@@ -22,3 +22,12 @@ next-env.d.ts
 # Logs and OS files
 *.log
 .DS_Store
+
+# Python worker
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+celerybeat-schedule*
