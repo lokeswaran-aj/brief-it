@@ -16,16 +16,43 @@ import { computeEpisodeCoverageWindow } from "./coverage";
 
 const MANUAL_REQUEST_PRIORITY = 10;
 
+const ALLOWLISTED_PG_ERROR_CODES = new Set([
+  "08000", // connection_exception
+  "08003", // connection_does_not_exist
+  "08006", // connection_failure
+  "22001", // string_data_right_truncation
+  "22P02", // invalid_text_representation
+  "23502", // not_null_violation
+  "23503", // foreign_key_violation
+  "23505", // unique_violation
+  "23514", // check_violation
+  "40001", // serialization_failure
+  "40P01", // deadlock_detected
+  "53300", // too_many_connections
+  "57014", // query_canceled
+  "57P01", // admin_shutdown
+]);
+
 export type GenerateEpisodeResult =
   | { ok: true; episodeId: string; alreadyInFlight: boolean }
   | { ok: false; error: string };
 
-function isPgUniqueViolation(error: unknown): boolean {
+function extractAllowlistedPgErrorCode(error: unknown): string {
   if (!error || typeof error !== "object") {
-    return false;
+    return "UNKNOWN";
   }
+
   const record = error as { code?: unknown; cause?: { code?: unknown } };
-  return record.code === "23505" || record.cause?.code === "23505";
+  for (const candidate of [record.code, record.cause?.code]) {
+    if (
+      typeof candidate === "string" &&
+      ALLOWLISTED_PG_ERROR_CODES.has(candidate)
+    ) {
+      return candidate;
+    }
+  }
+
+  return "UNKNOWN";
 }
 
 export async function generateEpisodeAction(
@@ -93,11 +120,21 @@ export async function generateEpisodeAction(
       ]);
 
       const now = new Date();
-      const { coverageStartAt, coverageEndAt } = computeEpisodeCoverageWindow({
+      const coverageWindow = computeEpisodeCoverageWindow({
         scheduleFrequency: scheduleRows[0]?.frequency ?? null,
         previousCoverageEndAt: previousReadyRows[0]?.coverageEndAt ?? null,
         now,
       });
+
+      if (!coverageWindow.ok) {
+        return {
+          ok: false,
+          error:
+            "A recent episode already covers up to this moment. Please try again shortly.",
+        };
+      }
+
+      const { coverageStartAt, coverageEndAt } = coverageWindow;
 
       const [createdEpisode] = await tx
         .insert(episodes)
@@ -134,7 +171,9 @@ export async function generateEpisodeAction(
       };
     });
   } catch (error) {
-    if (isPgUniqueViolation(error)) {
+    const dbErrorCode = extractAllowlistedPgErrorCode(error);
+
+    if (dbErrorCode === "23505") {
       const [activeEpisode] = await db
         .select({ id: episodes.id })
         .from(episodes)
@@ -157,7 +196,10 @@ export async function generateEpisodeAction(
       }
     }
 
-    console.error("Failed to queue episode generation:", error);
+    console.error("generate_episode_failed", {
+      operation: "generate_episode",
+      dbErrorCode,
+    });
     return {
       ok: false,
       error: "Could not start episode generation. Please try again.",

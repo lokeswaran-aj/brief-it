@@ -2,7 +2,6 @@ import type { ScheduleFrequency } from "@/lib/db/briefing-schema";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
-const MIN_COVERAGE_WINDOW_MS = 60 * 1000;
 
 interface CadenceWindowConfig {
   defaultLookbackMs: number;
@@ -45,37 +44,50 @@ export interface ComputeCoverageWindowInput {
   now?: Date;
 }
 
-export interface CoverageWindow {
-  coverageStartAt: Date;
-  coverageEndAt: Date;
-}
+export type ComputeCoverageWindowResult =
+  | {
+      ok: true;
+      coverageStartAt: Date;
+      coverageEndAt: Date;
+    }
+  | {
+      ok: false;
+      reason: "no_elapsed_time";
+    };
 
 /**
  * Derives an episode's frozen coverage window from the briefing's cadence and
- * most recent ready episode. Caps long gaps so paused briefings stay concise.
+ * most recent ready episode without overlapping prior coverage. Caps long gaps
+ * so paused briefings stay concise.
  */
 export function computeEpisodeCoverageWindow({
   scheduleFrequency,
   previousCoverageEndAt,
   now = new Date(),
-}: ComputeCoverageWindowInput): CoverageWindow {
+}: ComputeCoverageWindowInput): ComputeCoverageWindowResult {
   const config = CADENCE_WINDOW_CONFIG[scheduleFrequency ?? "manual"];
   const endMs = now.getTime();
   const earliestAllowedStartMs = endMs - config.maxLookbackMs;
 
   if (previousCoverageEndAt) {
     const prevMs = previousCoverageEndAt.getTime();
-    if (prevMs < endMs) {
-      const clampedStartMs = Math.max(prevMs, earliestAllowedStartMs);
-      const safeStartMs = Math.min(clampedStartMs, endMs - MIN_COVERAGE_WINDOW_MS);
+    if (prevMs >= endMs) {
       return {
-        coverageStartAt: new Date(safeStartMs),
-        coverageEndAt: new Date(endMs),
+        ok: false,
+        reason: "no_elapsed_time",
       };
     }
+
+    const clampedStartMs = Math.max(prevMs, earliestAllowedStartMs);
+    return {
+      ok: true,
+      coverageStartAt: new Date(clampedStartMs),
+      coverageEndAt: new Date(endMs),
+    };
   }
 
   return {
+    ok: true,
     coverageStartAt: new Date(endMs - config.defaultLookbackMs),
     coverageEndAt: new Date(endMs),
   };
