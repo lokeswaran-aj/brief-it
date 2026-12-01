@@ -209,111 +209,128 @@ export function EpisodeProgressView({
   const prevStatusRef = useRef<EpisodeStatus>(initialEpisode.status);
   const requestSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
+  const inFlightPromiseRef = useRef<Promise<void> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
 
   const displayTimeZone = useDisplayTimeZone(episode.briefingTimezone);
   const isActive = isEpisodeActiveStatus(episode.status);
 
   const fetchLatestStatus = useCallback(
-    async (options?: { manual?: boolean }) => {
-      const requestSeq = ++requestSeqRef.current;
+    (options?: { manual?: boolean }): Promise<void> => {
+      if (inFlightPromiseRef.current) {
+        return inFlightPromiseRef.current;
+      }
 
-      abortControllerRef.current?.abort();
+      const requestSeq = ++requestSeqRef.current;
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      if (options?.manual) {
-        setIsRefreshing(true);
-      }
+      const requestPromise = (async () => {
+        try {
+          const response = await fetch(`/api/episodes/${episode.id}`, {
+            cache: "no-store",
+            signal: controller.signal,
+          });
 
-      try {
-        const response = await fetch(`/api/episodes/${episode.id}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
+          if (
+            controller.signal.aborted ||
+            !isMountedRef.current ||
+            requestSeq < appliedSeqRef.current
+          ) {
+            return;
+          }
 
-        if (
-          controller.signal.aborted ||
-          requestSeq < appliedSeqRef.current ||
-          requestSeq !== requestSeqRef.current
-        ) {
-          return;
-        }
+          if (response.status === 401) {
+            appliedSeqRef.current = requestSeq;
+            setAuthExpired(true);
+            setPollError(null);
+            return;
+          }
 
-        if (response.status === 401) {
+          if (response.status === 404) {
+            appliedSeqRef.current = requestSeq;
+            setEpisodeMissing(true);
+            setAuthExpired(false);
+            setPollError("This episode is no longer available.");
+            return;
+          }
+
+          if (!response.ok) {
+            setPollError(
+              options?.manual
+                ? "Could not refresh status right now."
+                : "Could not check for updates automatically. Retrying shortly, or click Refresh.",
+            );
+            return;
+          }
+
+          const next: EpisodeStatusSnapshot = await response.json();
+          if (
+            controller.signal.aborted ||
+            !isMountedRef.current ||
+            requestSeq < appliedSeqRef.current
+          ) {
+            return;
+          }
+
           appliedSeqRef.current = requestSeq;
-          setAuthExpired(true);
-          setPollError(null);
-          return;
-        }
-
-        if (response.status === 404) {
-          appliedSeqRef.current = requestSeq;
-          setEpisodeMissing(true);
           setAuthExpired(false);
-          setPollError("This episode is no longer available.");
-          return;
-        }
+          setEpisodeMissing(false);
+          setPollError(null);
+          setEpisode(next);
 
-        if (!response.ok) {
+          if (
+            isEpisodeActiveStatus(prevStatusRef.current) &&
+            !isEpisodeActiveStatus(next.status)
+          ) {
+            router.refresh();
+          }
+          prevStatusRef.current = next.status;
+        } catch (error) {
+          if (
+            controller.signal.aborted ||
+            !isMountedRef.current ||
+            (error instanceof Error && error.name === "AbortError") ||
+            requestSeq < appliedSeqRef.current
+          ) {
+            return;
+          }
+
           setPollError(
             options?.manual
-              ? "Could not refresh status right now."
-              : "Could not check for updates automatically. Retrying shortly, or click Refresh.",
+              ? "Network error while checking episode status."
+              : "Connection interrupted while checking for updates. Retrying shortly.",
           );
-          return;
+        } finally {
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null;
+            inFlightPromiseRef.current = null;
+          }
         }
+      })();
 
-        const next: EpisodeStatusSnapshot = await response.json();
-        if (
-          controller.signal.aborted ||
-          requestSeq < appliedSeqRef.current ||
-          requestSeq !== requestSeqRef.current
-        ) {
-          return;
-        }
-
-        appliedSeqRef.current = requestSeq;
-        setAuthExpired(false);
-        setEpisodeMissing(false);
-        setPollError(null);
-        setEpisode(next);
-
-        if (
-          isEpisodeActiveStatus(prevStatusRef.current) &&
-          !isEpisodeActiveStatus(next.status)
-        ) {
-          router.refresh();
-        }
-        prevStatusRef.current = next.status;
-      } catch (error) {
-        if (
-          controller.signal.aborted ||
-          (error instanceof Error && error.name === "AbortError") ||
-          requestSeq !== requestSeqRef.current
-        ) {
-          return;
-        }
-
-        setPollError(
-          options?.manual
-            ? "Network error while checking episode status."
-            : "Connection interrupted while checking for updates. Retrying shortly.",
-        );
-      } finally {
-        if (abortControllerRef.current === controller) {
-          abortControllerRef.current = null;
-        }
-        if (options?.manual && requestSeq === requestSeqRef.current) {
-          setIsRefreshing(false);
-        }
-      }
+      inFlightPromiseRef.current = requestPromise;
+      return requestPromise;
     },
     [episode.id, router],
   );
 
+  const handleManualRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await fetchLatestStatus({ manual: true });
+    } finally {
+      if (isMountedRef.current) {
+        setIsRefreshing(false);
+      }
+    }
+  }, [fetchLatestStatus]);
+
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       abortControllerRef.current?.abort();
     };
   }, []);
@@ -323,21 +340,61 @@ export function EpisodeProgressView({
       return;
     }
 
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void fetchLatestStatus();
+    let cancelled = false;
+    let timeoutId: number | null = null;
+
+    function clearScheduledPoll() {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
       }
-    }, POLL_INTERVAL_MS);
+    }
+
+    function scheduleNextPoll() {
+      if (cancelled) {
+        return;
+      }
+      clearScheduledPoll();
+      timeoutId = window.setTimeout(() => {
+        timeoutId = null;
+        void runAutoPoll();
+      }, POLL_INTERVAL_MS);
+    }
+
+    async function runAutoPoll() {
+      if (cancelled || document.visibilityState !== "visible") {
+        return;
+      }
+
+      try {
+        await fetchLatestStatus({ manual: false });
+      } finally {
+        if (!cancelled && document.visibilityState === "visible") {
+          scheduleNextPoll();
+        }
+      }
+    }
 
     function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        void fetchLatestStatus();
+      if (cancelled) {
+        return;
       }
+      if (document.visibilityState === "visible") {
+        clearScheduledPoll();
+        void runAutoPoll();
+      } else {
+        clearScheduledPoll();
+      }
+    }
+
+    if (document.visibilityState === "visible") {
+      scheduleNextPoll();
     }
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      window.clearInterval(timer);
+      cancelled = true;
+      clearScheduledPoll();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [authExpired, episodeMissing, fetchLatestStatus, isActive]);
@@ -433,7 +490,7 @@ export function EpisodeProgressView({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => void fetchLatestStatus({ manual: true })}
+              onClick={() => void handleManualRefresh()}
               disabled={isRefreshing}
               className="h-9 shrink-0 rounded-lg border-input bg-background px-3 text-[12.5px] font-medium text-foreground shadow-none hover:bg-secondary sm:h-8"
             >
