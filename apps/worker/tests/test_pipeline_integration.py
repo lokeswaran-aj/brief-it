@@ -862,21 +862,32 @@ def test_claim_lease_starts_after_episode_lock_wait(
                 dispatcher_blocked.set()
             release_boundary.append(datetime.now(UTC))
 
+    observed_claim_leases: list[datetime] = []
+
+    def inspecting_publish(_name: str, kwargs: dict[str, Any], _task_id: str) -> None:
+        if kwargs["request_id"] == str(request_id):
+            req = _fetch_requests(database_url, episode_id)[0]
+            assert req["status"] == "claimed"
+            assert req["lease_expires_at"] is not None
+            observed_claim_leases.append(req["lease_expires_at"])
+
     locker = threading.Thread(target=hold_episode_lock)
     locker.start()
     assert lock_acquired.wait(timeout=5)
 
     try:
-        with psycopg.connect(database_url, row_factory=dict_row) as conn:
-            claimed = claim_pending_requests(conn, short_settings)
+        summary = dispatch_outbox_once(
+            inspecting_publish,
+            settings=short_settings,
+            database_url=database_url,
+        )
     finally:
         locker.join(timeout=5)
 
     assert dispatcher_blocked.is_set()
-    assert any(item.id == request_id for item in claimed)
-    req = _fetch_requests(database_url, episode_id)[0]
-    assert req["lease_expires_at"] is not None
-    lease_started_at = req["lease_expires_at"] - timedelta(
+    assert summary.dispatched >= 1
+    assert len(observed_claim_leases) == 1
+    lease_started_at = observed_claim_leases[0] - timedelta(
         seconds=short_settings.dispatch_lease_seconds
     )
     assert lease_started_at >= release_boundary[0]
@@ -964,6 +975,85 @@ def test_superseded_lease_refresh_skips_provider_call(
     assert outcome.reason == "superseded_before_execution"
     assert research_provider.calls == 0
     assert _fetch_requests(database_url, episode_id)[0]["status"] == "pending"
+
+
+def test_expired_lease_refresh_does_not_renew_or_call_provider(
+    db_sandbox: dict[str, Any],
+    test_settings: WorkerSettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url: str = db_sandbox["database_url"]
+    episode_id, request_id = insert_queued_episode(
+        database_url,
+        user_id=db_sandbox["user_id"],
+        briefing_id=db_sandbox["briefing_id"],
+    )
+
+    published: list[tuple[str, dict[str, Any], str]] = []
+    dispatch_outbox_once(
+        lambda name, kwargs, task_id: published.append((name, kwargs, task_id)),
+        settings=test_settings,
+        database_url=database_url,
+    )
+    task_id = next(p[2] for p in published if p[1]["request_id"] == str(request_id))
+
+    real_refresh = pipeline_module._refresh_execution_lease
+    expired_at = datetime.now(UTC) - timedelta(seconds=5)
+
+    def expire_lease_then_refresh(
+        conn: psycopg.Connection[dict[str, Any]],
+        prepared: Any,
+        settings: WorkerSettings,
+    ) -> bool:
+        # Simulate worker pause past execution_lease_seconds before reconciliation runs.
+        with (
+            psycopg.connect(database_url, row_factory=dict_row) as exp_conn,
+            exp_conn.transaction(),
+            exp_conn.cursor() as cur,
+        ):
+            cur.execute(
+                """
+                UPDATE generation_requests
+                SET lease_expires_at = %s
+                WHERE id = %s
+                """,
+                (expired_at, request_id),
+            )
+        return real_refresh(conn, prepared, settings)
+
+    monkeypatch.setattr(pipeline_module, "_refresh_execution_lease", expire_lease_then_refresh)
+
+    class CountingResearchProvider(FixtureResearchProvider):
+        def __init__(self) -> None:
+            super().__init__(stage_delay_seconds=0.0)
+            self.calls = 0
+
+        def run(self, context: EpisodeContext):  # type: ignore[override]
+            self.calls += 1
+            return super().run(context)
+
+    research_provider = CountingResearchProvider()
+    outcome = execute_stage_request(
+        request_id,
+        "research",
+        providers=PipelineProviders(
+            research=research_provider,
+            script=FixtureScriptProvider(stage_delay_seconds=0.0),
+            audio=FixtureAudioProvider(stage_delay_seconds=0.0),
+        ),
+        settings=test_settings,
+        database_url=database_url,
+        celery_task_id=task_id,
+    )
+
+    assert outcome.outcome == "skipped"
+    assert outcome.reason == "superseded_before_execution"
+    assert research_provider.calls == 0
+    # Lease must stay expired so reconciliation can recover the stalled attempt.
+    req = _fetch_requests(database_url, episode_id)[0]
+    assert req["status"] == "dispatched"
+    assert req["lease_expires_at"] == expired_at
+    assert _fetch_attempts(database_url, episode_id)[0]["status"] == "running"
 
 
 def test_execution_lease_starts_after_lock_wait_and_prepare_commit(
