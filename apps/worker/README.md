@@ -44,7 +44,7 @@ uv run celery -A brief_it_worker.celery_app:celery_app beat --loglevel=info --sc
 
 Integration tests require an explicit dedicated PostgreSQL test database (`TEST_DATABASE_URL`, database name ending in `_test`) so global outbox sweeps never touch the `brief_it` app database.
 
-Create and migrate `brief_it_test` once (with Postgres running):
+Create and migrate `brief_it_test` once from the repository root (with Postgres running):
 
 ```bash
 docker compose exec -T postgres psql -U brief_it -d postgres -c "CREATE DATABASE brief_it_test;"
