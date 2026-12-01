@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -10,6 +11,7 @@ import {
   smallint,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -99,9 +101,7 @@ export const episodes = pgTable(
     id: uuid("id")
       .default(sql`pg_catalog.gen_random_uuid()`)
       .primaryKey(),
-    briefingId: uuid("briefing_id")
-      .notNull()
-      .references(() => briefings.id, { onDelete: "cascade" }),
+    briefingId: uuid("briefing_id").notNull(),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -176,6 +176,11 @@ export const episodes = pgTable(
       .notNull(),
   },
   (table) => [
+    foreignKey({
+      columns: [table.briefingId, table.userId],
+      foreignColumns: [briefings.id, briefings.userId],
+      name: "episodes_briefing_id_user_id_briefings_fk",
+    }).onDelete("cascade"),
     index("episodes_user_id_created_at_idx").on(
       table.userId,
       table.createdAt.desc(),
@@ -235,7 +240,7 @@ export const episodes = pgTable(
     ),
     check(
       "episodes_max_duration_check",
-      sql`${table.maxDurationSeconds} > 0 and ${table.maxDurationSeconds} <= 600`,
+      sql`${table.maxDurationSeconds} > 0 and ${table.maxDurationSeconds} <= 300`,
     ),
     check(
       "episodes_audio_metrics_check",
@@ -284,6 +289,11 @@ export const generationRequests = pgTable(
       .notNull(),
   },
   (table) => [
+    unique("generation_requests_id_episode_stage_unique").on(
+      table.id,
+      table.episodeId,
+      table.stage,
+    ),
     index("generation_requests_pending_idx")
       .on(table.priority.desc(), table.availableAt.asc(), table.createdAt.asc())
       .where(sql`${table.status} = 'pending'`),
@@ -324,10 +334,7 @@ export const episodeAttempts = pgTable(
     episodeId: uuid("episode_id")
       .notNull()
       .references(() => episodes.id, { onDelete: "cascade" }),
-    generationRequestId: uuid("generation_request_id").references(
-      () => generationRequests.id,
-      { onDelete: "set null" },
-    ),
+    generationRequestId: uuid("generation_request_id"),
     stage: text("stage").$type<EpisodePipelineStage>().notNull(),
     attemptNumber: smallint("attempt_number").notNull(),
     status: text("status")
@@ -351,6 +358,15 @@ export const episodeAttempts = pgTable(
       .notNull(),
   },
   (table) => [
+    foreignKey({
+      columns: [table.generationRequestId, table.episodeId, table.stage],
+      foreignColumns: [
+        generationRequests.id,
+        generationRequests.episodeId,
+        generationRequests.stage,
+      ],
+      name: "episode_attempts_request_episode_stage_fk",
+    }).onDelete("no action"),
     uniqueIndex("episode_attempts_episode_stage_num_uidx").on(
       table.episodeId,
       table.stage,

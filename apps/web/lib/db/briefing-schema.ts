@@ -7,6 +7,7 @@ import {
   text,
   time,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 import { users } from "./auth-schema";
@@ -59,6 +60,7 @@ export const briefings = pgTable(
       .notNull(),
   },
   (table) => [
+    unique("briefings_id_user_id_unique").on(table.id, table.userId),
     index("briefings_user_id_created_at_idx").on(table.userId, table.createdAt),
     check(
       "briefings_cover_theme_check",
