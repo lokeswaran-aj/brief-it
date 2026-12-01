@@ -4,6 +4,7 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 import psycopg
@@ -12,41 +13,96 @@ from psycopg.rows import dict_row
 
 from brief_it_worker.config import WorkerSettings
 
-DEFAULT_TEST_DATABASE_URL = "postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it"
+
+def validate_test_database_url(
+    test_url: str | None,
+    *,
+    app_database_url: str | None = None,
+) -> str:
+    """Require an explicit, dedicated PostgreSQL test database URL."""
+    cleaned = (test_url or "").strip()
+    if not cleaned:
+        raise ValueError(
+            "TEST_DATABASE_URL must be set to a dedicated PostgreSQL test database "
+            "(for example, postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it_test). "
+            "Run `uv run pytest -m 'not integration'` to run unit tests without PostgreSQL."
+        )
+
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("postgresql", "postgres"):
+        raise ValueError(
+            f"TEST_DATABASE_URL must use a postgresql:// scheme, got {parsed.scheme!r}."
+        )
+
+    db_name = parsed.path.lstrip("/")
+    if not db_name:
+        raise ValueError("TEST_DATABASE_URL must specify a database name.")
+
+    if db_name != "test" and not db_name.endswith("_test"):
+        raise ValueError(
+            "TEST_DATABASE_URL must target a dedicated test database named 'test' or "
+            f"ending in '_test' (got {db_name!r}); refusing to touch an application database."
+        )
+
+    app_cleaned = (app_database_url or "").strip()
+    if app_cleaned:
+        app_parsed = urlparse(app_cleaned)
+        app_db_name = app_parsed.path.lstrip("/")
+        same_target = cleaned == app_cleaned or (
+            parsed.hostname == app_parsed.hostname
+            and (parsed.port or 5432) == (app_parsed.port or 5432)
+            and db_name == app_db_name
+        )
+        if same_target:
+            raise ValueError(
+                "TEST_DATABASE_URL must not point to the same database as DATABASE_URL."
+            )
+
+    return cleaned
 
 
 def get_test_database_url() -> str:
-    return os.getenv("TEST_DATABASE_URL") or os.getenv(
-        "DATABASE_URL", DEFAULT_TEST_DATABASE_URL
-    )
+    error: str | None = None
+    try:
+        return validate_test_database_url(
+            os.getenv("TEST_DATABASE_URL"),
+            app_database_url=os.getenv("DATABASE_URL"),
+        )
+    except ValueError as exc:
+        error = str(exc)
+    pytest.fail(error, pytrace=False)
 
 
 @pytest.fixture
-def test_settings() -> WorkerSettings:
+def pg_database_url() -> str:
+    url = get_test_database_url()
+    connect_error: str | None = None
+    try:
+        with psycopg.connect(url, connect_timeout=2) as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1")
+    except psycopg.Error as exc:
+        connect_error = f"PostgreSQL unavailable at TEST_DATABASE_URL: {exc}"
+    if connect_error is not None:
+        pytest.fail(connect_error, pytrace=False)
+    return url
+
+
+@pytest.fixture
+def test_settings(pg_database_url: str) -> WorkerSettings:
     return WorkerSettings(
-        database_url=get_test_database_url(),
+        database_url=pg_database_url,
         redis_url="redis://127.0.0.1:6379/0",
         pipeline_mode="fixture",
         worker_id="test-worker:1",
         dispatch_interval_seconds=3.0,
         dispatch_batch_size=20,
         dispatch_lease_seconds=60,
+        delivery_lease_seconds=120,
         execution_lease_seconds=600,
         retry_backoff_seconds=5,
         broker_backoff_seconds=5,
         fixture_stage_delay_seconds=0.0,
     )
-
-
-@pytest.fixture
-def pg_database_url() -> str:
-    url = get_test_database_url()
-    try:
-        with psycopg.connect(url, connect_timeout=2) as conn, conn.cursor() as cur:
-            cur.execute("SELECT 1")
-    except psycopg.Error as exc:
-        pytest.skip(f"PostgreSQL unavailable for integration tests: {exc}")
-    return url
 
 
 @pytest.fixture

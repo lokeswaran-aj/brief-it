@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -30,6 +33,8 @@ from brief_it_worker.providers.fixture import (
 )
 from brief_it_worker.providers.registry import build_providers
 from conftest import insert_queued_episode
+
+pytestmark = pytest.mark.integration
 
 
 def _fetch_episode(database_url: str, episode_id: UUID) -> dict[str, Any]:
@@ -98,6 +103,10 @@ def test_full_three_stage_outbox_pipeline(
         p for p in published if p[1]["request_id"] == str(research_req_id)
     )
     assert research_pub[0] == "brief_it.tasks.run_research"
+    # Claiming/dispatching reserves broker delivery without consuming execution attempts.
+    req_before_exec = _fetch_requests(database_url, episode_id)[0]
+    assert req_before_exec["status"] == "dispatched"
+    assert req_before_exec["attempt_count"] == 0
 
     outcome1 = execute_stage_request(
         research_req_id,
@@ -118,6 +127,7 @@ def test_full_three_stage_outbox_pipeline(
     requests_after_research = _fetch_requests(database_url, episode_id)
     assert [r["stage"] for r in requests_after_research] == ["research", "script"]
     assert requests_after_research[0]["status"] == "completed"
+    assert requests_after_research[0]["attempt_count"] == 1
     assert requests_after_research[1]["status"] == "pending"
     script_req_id = requests_after_research[1]["id"]
 
@@ -514,6 +524,14 @@ def test_zombie_worker_commit_is_fenced_after_lease_reconciliation(
         briefing_id=db_sandbox["briefing_id"],
     )
 
+    published: list[tuple[str, dict[str, Any], str]] = []
+    dispatch_outbox_once(
+        lambda name, kwargs, task_id: published.append((name, kwargs, task_id)),
+        settings=test_settings,
+        database_url=database_url,
+    )
+    task_id = next(p[2] for p in published if p[1]["request_id"] == str(request_id))
+
     class SlowResearchProvider(FixtureResearchProvider):
         def run(self, context: EpisodeContext):  # type: ignore[override]
             # Simulate lease reconciliation expiring this attempt mid-execution.
@@ -554,7 +572,7 @@ def test_zombie_worker_commit_is_fenced_after_lease_reconciliation(
         providers=providers,
         settings=test_settings,
         database_url=database_url,
-        celery_task_id="zombie-task-1",
+        celery_task_id=task_id,
     )
     assert outcome.outcome == "skipped"
     assert outcome.reason == "superseded_before_commit"
@@ -564,6 +582,303 @@ def test_zombie_worker_commit_is_fenced_after_lease_reconciliation(
     assert ep["research_completed_at"] is None
     assert len(_fetch_sources(database_url, episode_id)) == 0
     assert _fetch_requests(database_url, episode_id)[0]["status"] == "pending"
+
+
+def test_delivery_lease_expirations_do_not_exhaust_execution_attempts(
+    db_sandbox: dict[str, Any],
+    test_settings: WorkerSettings,
+) -> None:
+    database_url: str = db_sandbox["database_url"]
+    current = datetime.now(UTC)
+    episode_id, request_id = insert_queued_episode(
+        database_url,
+        user_id=db_sandbox["user_id"],
+        briefing_id=db_sandbox["briefing_id"],
+        max_attempts=2,
+        now=current,
+    )
+
+    published: list[tuple[str, dict[str, Any], str]] = []
+
+    def fake_publish(name: str, kwargs: dict[str, Any], task_id: str) -> None:
+        published.append((name, kwargs, task_id))
+
+    # Expire delivery leases 3 times (> max_attempts=2) with no worker ever starting.
+    for _ in range(3):
+        published.clear()
+        summary = dispatch_outbox_once(
+            fake_publish,
+            settings=test_settings,
+            database_url=database_url,
+            now=current,
+        )
+        assert summary.dispatched >= 1
+        req = _fetch_requests(database_url, episode_id)[0]
+        assert req["status"] == "dispatched"
+        assert req["attempt_count"] == 0
+        assert req["lease_expires_at"] == current + timedelta(
+            seconds=test_settings.delivery_lease_seconds
+        )
+
+        # Advance past delivery_lease_seconds without starting execution.
+        current += timedelta(seconds=test_settings.delivery_lease_seconds + 1)
+        with psycopg.connect(database_url, row_factory=dict_row) as conn:
+            reconciled = reconcile_stalled_requests(conn, test_settings, now=current)
+        assert reconciled.requeued == 1
+        assert reconciled.failed == 0
+
+        req_after = _fetch_requests(database_url, episode_id)[0]
+        assert req_after["status"] == "pending"
+        assert req_after["attempt_count"] == 0
+        assert req_after["celery_task_id"] is None
+        assert req_after["last_error"] == "DELIVERY_LEASE_EXPIRED"
+        assert _fetch_episode(database_url, episode_id)["status"] == "queued"
+
+        current += timedelta(seconds=test_settings.broker_backoff_seconds + 1)
+
+    # Once a worker actually picks up a fresh claim, execution succeeds on attempt 1.
+    published.clear()
+    dispatch_outbox_once(
+        fake_publish,
+        settings=test_settings,
+        database_url=database_url,
+        now=current,
+    )
+    fresh_task_id = next(
+        p[2] for p in published if p[1]["request_id"] == str(request_id)
+    )
+    outcome = execute_stage_request(
+        request_id,
+        "research",
+        providers=build_providers(test_settings),
+        settings=test_settings,
+        database_url=database_url,
+        celery_task_id=fresh_task_id,
+        now=current,
+    )
+    assert outcome.outcome == "succeeded"
+    assert _fetch_requests(database_url, episode_id)[0]["attempt_count"] == 1
+
+
+def test_late_broker_delivery_is_rejected_after_requeue_to_pending(
+    db_sandbox: dict[str, Any],
+    test_settings: WorkerSettings,
+) -> None:
+    database_url: str = db_sandbox["database_url"]
+    current = datetime.now(UTC)
+    episode_id, request_id = insert_queued_episode(
+        database_url,
+        user_id=db_sandbox["user_id"],
+        briefing_id=db_sandbox["briefing_id"],
+        now=current,
+    )
+
+    published: list[tuple[str, dict[str, Any], str]] = []
+    dispatch_outbox_once(
+        lambda name, kwargs, task_id: published.append((name, kwargs, task_id)),
+        settings=test_settings,
+        database_url=database_url,
+        now=current,
+    )
+    stale_task_id = next(
+        p[2] for p in published if p[1]["request_id"] == str(request_id)
+    )
+
+    # Reconcile expired delivery back to pending with backoff and NULL celery_task_id.
+    reconcile_time = current + timedelta(seconds=test_settings.delivery_lease_seconds + 1)
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        reconciled = reconcile_stalled_requests(conn, test_settings, now=reconcile_time)
+    assert reconciled.requeued == 1
+
+    # Late delivery of the old broker message must NOT start work on the pending row.
+    outcome = execute_stage_request(
+        request_id,
+        "research",
+        providers=build_providers(test_settings),
+        settings=test_settings,
+        database_url=database_url,
+        celery_task_id=stale_task_id,
+        now=reconcile_time,
+    )
+    assert outcome.outcome == "skipped"
+    assert outcome.reason == "stale_task_id"
+
+    req = _fetch_requests(database_url, episode_id)[0]
+    assert req["status"] == "pending"
+    assert req["attempt_count"] == 0
+    assert len(_fetch_attempts(database_url, episode_id)) == 0
+
+
+def test_expired_running_attempt_is_not_restarted_under_same_claim(
+    db_sandbox: dict[str, Any],
+    test_settings: WorkerSettings,
+) -> None:
+    database_url: str = db_sandbox["database_url"]
+    current = datetime.now(UTC)
+    episode_id, request_id = insert_queued_episode(
+        database_url,
+        user_id=db_sandbox["user_id"],
+        briefing_id=db_sandbox["briefing_id"],
+        max_attempts=1,
+        now=current,
+    )
+
+    published: list[tuple[str, dict[str, Any], str]] = []
+    dispatch_outbox_once(
+        lambda name, kwargs, task_id: published.append((name, kwargs, task_id)),
+        settings=test_settings,
+        database_url=database_url,
+        now=current,
+    )
+    task_id = next(p[2] for p in published if p[1]["request_id"] == str(request_id))
+
+    # Simulate an in-flight attempt 1 owned by this claim whose execution lease is set.
+    lease_expiry = current + timedelta(seconds=test_settings.execution_lease_seconds)
+    with (
+        psycopg.connect(database_url, row_factory=dict_row) as conn,
+        conn.transaction(),
+        conn.cursor() as cur,
+    ):
+        cur.execute(
+            """
+            UPDATE generation_requests
+            SET attempt_count = 1,
+                lease_expires_at = %s
+            WHERE id = %s
+            """,
+            (lease_expiry, request_id),
+        )
+        cur.execute(
+            """
+            INSERT INTO episode_attempts (
+                episode_id,
+                generation_request_id,
+                stage,
+                attempt_number,
+                status,
+                celery_task_id,
+                started_at
+            )
+            VALUES (%s, %s, 'research', 1, 'running', %s, %s)
+            """,
+            (episode_id, request_id, task_id, current),
+        )
+
+    providers = build_providers(test_settings)
+
+    # 1. Duplicate delivery while lease is still active is skipped.
+    active_dup = execute_stage_request(
+        request_id,
+        "research",
+        providers=providers,
+        settings=test_settings,
+        database_url=database_url,
+        celery_task_id=task_id,
+        now=current + timedelta(seconds=10),
+    )
+    assert active_dup.outcome == "skipped"
+    assert active_dup.reason == "attempt_already_running"
+
+    # 2. Duplicate delivery after lease expiry must also be skipped without restarting
+    #    under the same claim or exceeding max_attempts=1.
+    after_expiry = lease_expiry + timedelta(seconds=5)
+    expired_dup = execute_stage_request(
+        request_id,
+        "research",
+        providers=providers,
+        settings=test_settings,
+        database_url=database_url,
+        celery_task_id=task_id,
+        now=after_expiry,
+    )
+    assert expired_dup.outcome == "skipped"
+    assert expired_dup.reason == "lease_expired"
+
+    attempts = _fetch_attempts(database_url, episode_id)
+    assert len(attempts) == 1
+    assert attempts[0]["status"] == "running"
+    assert _fetch_requests(database_url, episode_id)[0]["attempt_count"] == 1
+
+    # 3. Reconciliation handles the expired attempt and enforces max_attempts=1.
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        reconciled = reconcile_stalled_requests(conn, test_settings, now=after_expiry)
+    assert reconciled.failed == 1
+    assert _fetch_attempts(database_url, episode_id)[0]["status"] == "timed_out"
+    assert _fetch_episode(database_url, episode_id)["status"] == "failed"
+    assert _fetch_episode(database_url, episode_id)["error_code"] == "MAX_ATTEMPTS_EXHAUSTED"
+
+
+def test_execution_lease_starts_after_lock_wait_and_prepare_commit(
+    db_sandbox: dict[str, Any],
+    test_settings: WorkerSettings,
+) -> None:
+    database_url: str = db_sandbox["database_url"]
+    short_settings = replace(test_settings, execution_lease_seconds=30)
+    episode_id, request_id = insert_queued_episode(
+        database_url,
+        user_id=db_sandbox["user_id"],
+        briefing_id=db_sandbox["briefing_id"],
+    )
+
+    published: list[tuple[str, dict[str, Any], str]] = []
+    dispatch_outbox_once(
+        lambda name, kwargs, task_id: published.append((name, kwargs, task_id)),
+        settings=short_settings,
+        database_url=database_url,
+    )
+    task_id = next(p[2] for p in published if p[1]["request_id"] == str(request_id))
+
+    lock_acquired = threading.Event()
+    lock_released_at: list[datetime] = []
+
+    def hold_episode_lock() -> None:
+        with (
+            psycopg.connect(database_url, row_factory=dict_row) as conn,
+            conn.transaction(),
+            conn.cursor() as cur,
+        ):
+            cur.execute("SELECT id FROM episodes WHERE id = %s FOR UPDATE", (episode_id,))
+            lock_acquired.set()
+            time.sleep(0.5)
+            lock_released_at.append(datetime.now(UTC))
+
+    observed_lease: list[datetime] = []
+    observed_attempt_count: list[int] = []
+
+    class InspectingResearchProvider(FixtureResearchProvider):
+        def run(self, context: EpisodeContext):  # type: ignore[override]
+            req = _fetch_requests(database_url, episode_id)[0]
+            observed_lease.append(req["lease_expires_at"])
+            observed_attempt_count.append(int(req["attempt_count"]))
+            return super().run(context)
+
+    locker = threading.Thread(target=hold_episode_lock)
+    locker.start()
+    assert lock_acquired.wait(timeout=5)
+
+    try:
+        outcome = execute_stage_request(
+            request_id,
+            "research",
+            providers=PipelineProviders(
+                research=InspectingResearchProvider(stage_delay_seconds=0.0),
+                script=FixtureScriptProvider(stage_delay_seconds=0.0),
+                audio=FixtureAudioProvider(stage_delay_seconds=0.0),
+            ),
+            settings=short_settings,
+            database_url=database_url,
+            celery_task_id=task_id,
+        )
+    finally:
+        locker.join(timeout=5)
+
+    assert outcome.outcome == "succeeded"
+    assert observed_attempt_count == [1]
+    assert len(observed_lease) == 1
+    assert len(lock_released_at) == 1
+    # Execution lease must start after lock release and preparation commit.
+    remaining_seconds = (observed_lease[0] - lock_released_at[0]).total_seconds()
+    assert remaining_seconds >= short_settings.execution_lease_seconds - 1.0
 
 
 def test_migration_0003_db_constraints_enforced(db_sandbox: dict[str, Any]) -> None:

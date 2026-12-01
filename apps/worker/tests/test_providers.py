@@ -13,6 +13,7 @@ from brief_it_worker.providers.fixture import (
     FixtureResearchProvider,
     FixtureScriptProvider,
 )
+from conftest import validate_test_database_url
 
 
 def _sample_context(*, window_seconds: int = 86_400, max_duration: int = 300) -> EpisodeContext:
@@ -84,3 +85,39 @@ def test_load_settings_rejects_unsupported_pipeline_mode(
     monkeypatch.setenv("BRIEF_IT_PIPELINE_MODE", "unknown-mode")
     with pytest.raises(ValueError, match="BRIEF_IT_PIPELINE_MODE"):
         load_settings()
+
+
+def test_load_settings_parses_and_validates_delivery_lease(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BRIEF_IT_DELIVERY_LEASE_SECONDS", "180")
+    assert load_settings().delivery_lease_seconds == 180
+
+    monkeypatch.setenv("BRIEF_IT_DELIVERY_LEASE_SECONDS", "5")
+    with pytest.raises(ValueError, match="BRIEF_IT_DELIVERY_LEASE_SECONDS"):
+        load_settings()
+
+
+def test_validate_test_database_url_requires_dedicated_test_database() -> None:
+    with pytest.raises(ValueError, match="TEST_DATABASE_URL must be set"):
+        validate_test_database_url(None)
+
+    with pytest.raises(ValueError, match="ending in '_test'"):
+        validate_test_database_url(
+            "postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it"
+        )
+
+    with pytest.raises(ValueError, match="same database as DATABASE_URL"):
+        validate_test_database_url(
+            "postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it_test",
+            app_database_url="postgresql://other:pw@127.0.0.1:5432/brief_it_test",
+        )
+
+    valid_url = "postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it_test"
+    assert (
+        validate_test_database_url(
+            valid_url,
+            app_database_url="postgresql://brief_it:brief_it_local@127.0.0.1:5432/brief_it",
+        )
+        == valid_url
+    )
