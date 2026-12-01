@@ -42,6 +42,7 @@ import { getLanguageLabel } from "@/lib/schedules";
 import { cn } from "@/lib/utils";
 
 const POLL_INTERVAL_MS = 4000;
+const STATUS_REQUEST_TIMEOUT_MS = 15_000;
 
 const subscribeNoop = () => () => {};
 
@@ -227,17 +228,30 @@ export function EpisodeProgressView({
       abortControllerRef.current = controller;
 
       const requestPromise = (async () => {
+        let timedOut = false;
+        const timeoutId = window.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, STATUS_REQUEST_TIMEOUT_MS);
+
         try {
           const response = await fetch(`/api/episodes/${episode.id}`, {
             cache: "no-store",
             signal: controller.signal,
           });
 
-          if (
-            controller.signal.aborted ||
-            !isMountedRef.current ||
-            requestSeq < appliedSeqRef.current
-          ) {
+          if (!isMountedRef.current || requestSeq < appliedSeqRef.current) {
+            return;
+          }
+
+          if (controller.signal.aborted) {
+            if (timedOut) {
+              setPollError(
+                options?.manual
+                  ? "Status refresh timed out. Please try again."
+                  : "Status check timed out. Retrying shortly, or click Refresh.",
+              );
+            }
             return;
           }
 
@@ -252,7 +266,8 @@ export function EpisodeProgressView({
             appliedSeqRef.current = requestSeq;
             setEpisodeMissing(true);
             setAuthExpired(false);
-            setPollError("This episode is no longer available.");
+            setPollError(null);
+            router.refresh();
             return;
           }
 
@@ -266,11 +281,18 @@ export function EpisodeProgressView({
           }
 
           const next: EpisodeStatusSnapshot = await response.json();
-          if (
-            controller.signal.aborted ||
-            !isMountedRef.current ||
-            requestSeq < appliedSeqRef.current
-          ) {
+          if (!isMountedRef.current || requestSeq < appliedSeqRef.current) {
+            return;
+          }
+
+          if (controller.signal.aborted) {
+            if (timedOut) {
+              setPollError(
+                options?.manual
+                  ? "Status refresh timed out. Please try again."
+                  : "Status check timed out. Retrying shortly, or click Refresh.",
+              );
+            }
             return;
           }
 
@@ -288,11 +310,22 @@ export function EpisodeProgressView({
           }
           prevStatusRef.current = next.status;
         } catch (error) {
+          if (!isMountedRef.current || requestSeq < appliedSeqRef.current) {
+            return;
+          }
+
+          if (timedOut) {
+            setPollError(
+              options?.manual
+                ? "Status refresh timed out. Please try again."
+                : "Status check timed out. Retrying shortly, or click Refresh.",
+            );
+            return;
+          }
+
           if (
             controller.signal.aborted ||
-            !isMountedRef.current ||
-            (error instanceof Error && error.name === "AbortError") ||
-            requestSeq < appliedSeqRef.current
+            (error instanceof Error && error.name === "AbortError")
           ) {
             return;
           }
@@ -303,6 +336,7 @@ export function EpisodeProgressView({
               : "Connection interrupted while checking for updates. Retrying shortly.",
           );
         } finally {
+          window.clearTimeout(timeoutId);
           if (abortControllerRef.current === controller) {
             abortControllerRef.current = null;
             inFlightPromiseRef.current = null;
@@ -424,6 +458,37 @@ export function EpisodeProgressView({
         .map((chunk) => chunk.trim())
         .filter(Boolean)
     : [];
+
+  if (episodeMissing) {
+    return (
+      <section
+        aria-labelledby="episode-unavailable-heading"
+        className="flex flex-col items-start py-6"
+      >
+        <p className="text-[12.5px] font-medium tracking-wider text-muted-foreground uppercase">
+          Unavailable
+        </p>
+        <h1
+          id="episode-unavailable-heading"
+          className="mt-2 font-serif text-[34px] leading-tight text-foreground"
+        >
+          Episode not found
+        </h1>
+        <p className="mt-2 max-w-[440px] text-[14.5px] leading-relaxed text-muted-foreground">
+          This episode is no longer available under your account.
+        </p>
+        <Link
+          href="/dashboard"
+          className={cn(
+            buttonVariants({ variant: "default" }),
+            "mt-6 h-10 rounded-lg bg-primary px-5 text-[14px] font-medium text-primary-foreground hover:bg-primary-hover",
+          )}
+        >
+          Back to Today
+        </Link>
+      </section>
+    );
+  }
 
   return (
     <div className="space-y-8">
