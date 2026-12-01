@@ -8,6 +8,7 @@ import { EpisodeListRow } from "@/components/episodes/episode-list";
 import { EpisodeProgressView } from "@/components/episodes/episode-progress-view";
 import { requireSession } from "@/lib/auth-session";
 import {
+  countBriefingEpisodes,
   getBriefingEpisodes,
   getUserEpisodeDetail,
   serializeEpisodeDetail,
@@ -16,6 +17,8 @@ import {
 export const metadata: Metadata = {
   title: "Episode · Brief-it",
 };
+
+const PREVIOUS_EPISODES_LIMIT = 10;
 
 export default async function EpisodeDetailPage({
   params,
@@ -27,14 +30,33 @@ export default async function EpisodeDetailPage({
     notFound();
   }
 
-  const previousEpisodes = await getBriefingEpisodes(
-    user.id,
-    detail.briefing.id,
-    {
-      limit: 10,
-      excludeEpisodeId: detail.episode.id,
-    },
-  );
+  const [olderEpisodes, totalBriefingEpisodes] = await Promise.all([
+    getBriefingEpisodes(user.id, detail.briefing.id, {
+      limit: PREVIOUS_EPISODES_LIMIT,
+      before: {
+        createdAt: detail.episode.createdAt,
+        id: detail.episode.id,
+      },
+    }),
+    countBriefingEpisodes(user.id, detail.briefing.id),
+  ]);
+
+  const relatedEpisodes =
+    olderEpisodes.length > 0
+      ? olderEpisodes
+      : totalBriefingEpisodes > 1
+        ? await getBriefingEpisodes(user.id, detail.briefing.id, {
+            limit: PREVIOUS_EPISODES_LIMIT,
+            excludeEpisodeId: detail.episode.id,
+          })
+        : [];
+
+  const relatedHeading =
+    olderEpisodes.length > 0 ? "Previous episodes" : "Recent episodes";
+  const allEpisodesLabel =
+    totalBriefingEpisodes > 1
+      ? `All ${totalBriefingEpisodes} episodes`
+      : "All episodes";
 
   const serialized = serializeEpisodeDetail(detail);
 
@@ -63,7 +85,7 @@ export default async function EpisodeDetailPage({
         defaultOpen={false}
       />
 
-      {previousEpisodes.length > 0 ? (
+      {relatedEpisodes.length > 0 ? (
         <section
           aria-labelledby="previous-episodes-heading"
           className="space-y-3"
@@ -73,18 +95,18 @@ export default async function EpisodeDetailPage({
               id="previous-episodes-heading"
               className="font-serif text-[26px] leading-tight tracking-[-0.01em] text-foreground"
             >
-              Previous episodes
+              {relatedHeading}
             </h2>
             <Link
               href={`/briefings/${detail.briefing.id}`}
               className="text-[13px] font-medium text-primary underline-offset-4 hover:underline"
             >
-              All episodes
+              {allEpisodesLabel}
             </Link>
           </div>
 
           <ul className="divide-y divide-border border-y border-border">
-            {previousEpisodes.map((episode) => (
+            {relatedEpisodes.map((episode) => (
               <EpisodeListRow key={episode.id} episode={episode} />
             ))}
           </ul>

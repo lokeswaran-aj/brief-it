@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, lt, ne, or } from "drizzle-orm";
 import { isUuid } from "@/lib/briefings/queries";
 import { db } from "@/lib/db";
 import {
@@ -184,10 +184,67 @@ async function getSourceCountsByEpisodeIds(
   return new Map(rows.map((row) => [row.episodeId, row.total]));
 }
 
+export const BRIEFING_EPISODES_PAGE_SIZE = 25;
+
+export interface BriefingEpisodesPage {
+  episodes: EpisodeListItem[];
+  totalCount: number;
+  page: number;
+  totalPages: number;
+  pageSize: number;
+  startIndex: number;
+  endIndex: number;
+}
+
+export async function countBriefingEpisodes(
+  userId: string,
+  briefingId: string,
+): Promise<number> {
+  if (!isUuid(briefingId)) {
+    return 0;
+  }
+
+  const [result] = await db
+    .select({ total: count() })
+    .from(episodes)
+    .where(and(eq(episodes.userId, userId), eq(episodes.briefingId, briefingId)));
+
+  return result?.total ?? 0;
+}
+
+export async function getBriefingActiveEpisodeId(
+  userId: string,
+  briefingId: string,
+): Promise<string | null> {
+  if (!isUuid(briefingId)) {
+    return null;
+  }
+
+  const [row] = await db
+    .select({ id: episodes.id })
+    .from(episodes)
+    .where(
+      and(
+        eq(episodes.userId, userId),
+        eq(episodes.briefingId, briefingId),
+        inArray(episodes.status, [...ACTIVE_EPISODE_STATUSES]),
+      ),
+    )
+    .orderBy(desc(episodes.createdAt), desc(episodes.id))
+    .limit(1);
+
+  return row?.id ?? null;
+}
+
 export async function getBriefingEpisodes(
   userId: string,
   briefingId: string,
-  options?: { limit?: number; excludeEpisodeId?: string },
+  options?: {
+    limit?: number;
+    offset?: number;
+    excludeEpisodeId?: string;
+    before?: { createdAt: Date; id: string };
+  },
 ): Promise<EpisodeListItem[]> {
   if (!isUuid(briefingId)) {
     return [];
@@ -199,6 +256,18 @@ export async function getBriefingEpisodes(
   ];
   if (options?.excludeEpisodeId && isUuid(options.excludeEpisodeId)) {
     conditions.push(ne(episodes.id, options.excludeEpisodeId));
+  }
+  if (options?.before && isUuid(options.before.id)) {
+    const beforeFilter = or(
+      lt(episodes.createdAt, options.before.createdAt),
+      and(
+        eq(episodes.createdAt, options.before.createdAt),
+        lt(episodes.id, options.before.id),
+      ),
+    );
+    if (beforeFilter) {
+      conditions.push(beforeFilter);
+    }
   }
 
   const rows = await db
@@ -223,7 +292,8 @@ export async function getBriefingEpisodes(
     .leftJoin(schedules, eq(schedules.briefingId, briefings.id))
     .where(and(...conditions))
     .orderBy(desc(episodes.createdAt), desc(episodes.id))
-    .limit(options?.limit ?? 25);
+    .limit(options?.limit ?? BRIEFING_EPISODES_PAGE_SIZE)
+    .offset(Math.max(0, options?.offset ?? 0));
 
   const sourceCounts = await getSourceCountsByEpisodeIds(
     rows.map((row) => row.id),
@@ -234,6 +304,50 @@ export async function getBriefingEpisodes(
     briefingTimezone: row.briefingTimezone ?? null,
     sourceCount: sourceCounts.get(row.id) ?? 0,
   }));
+}
+
+export async function getBriefingEpisodesPage(
+  userId: string,
+  briefingId: string,
+  requestedPage = 1,
+  pageSize = BRIEFING_EPISODES_PAGE_SIZE,
+): Promise<BriefingEpisodesPage> {
+  const safePageSize = Math.max(1, pageSize);
+  const totalCount = await countBriefingEpisodes(userId, briefingId);
+
+  if (totalCount === 0) {
+    return {
+      episodes: [],
+      totalCount: 0,
+      page: 1,
+      totalPages: 1,
+      pageSize: safePageSize,
+      startIndex: 0,
+      endIndex: 0,
+    };
+  }
+
+  const totalPages = Math.max(1, Math.ceil(totalCount / safePageSize));
+  const page = Math.min(Math.max(1, Math.floor(requestedPage)), totalPages);
+  const offset = (page - 1) * safePageSize;
+
+  const pageEpisodes = await getBriefingEpisodes(userId, briefingId, {
+    limit: safePageSize,
+    offset,
+  });
+
+  const startIndex = pageEpisodes.length > 0 ? offset + 1 : 0;
+  const endIndex = offset + pageEpisodes.length;
+
+  return {
+    episodes: pageEpisodes,
+    totalCount,
+    page,
+    totalPages,
+    pageSize: safePageSize,
+    startIndex,
+    endIndex,
+  };
 }
 
 export async function getUserRecentEpisodes(
