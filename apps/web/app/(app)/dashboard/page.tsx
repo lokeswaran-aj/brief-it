@@ -7,6 +7,7 @@ import {
   LocalGreeting,
   LocalTodayDate,
 } from "@/components/briefings/today-clock";
+import { EpisodeListRow } from "@/components/episodes/episode-list";
 import { buttonVariants } from "@/components/ui/button";
 import { requireSession } from "@/lib/auth-session";
 import {
@@ -18,6 +19,10 @@ import {
   TOPIC_EXAMPLES,
   type TopicExamplePreset,
 } from "@/lib/briefings/validation";
+import {
+  getUserActiveEpisodesByBriefing,
+  getUserRecentEpisodes,
+} from "@/lib/episodes/queries";
 import {
   formatNextRunDisplay,
   formatScheduleSummary,
@@ -124,6 +129,11 @@ export default async function DashboardPage() {
     );
   }
 
+  const [recentEpisodes, activeEpisodeByBriefing] = await Promise.all([
+    getUserRecentEpisodes(user.id, 10),
+    getUserActiveEpisodesByBriefing(user.id),
+  ]);
+
   const nextUpcoming = findNextUpcomingBriefing(userBriefings);
   const nextUpcomingLabel =
     nextUpcoming && nextUpcoming.briefing.schedule?.timezone
@@ -167,37 +177,58 @@ export default async function DashboardPage() {
           </h2>
 
           <div className="border-t border-border">
-            <div className="border-b border-border py-8">
-              <p className="text-[15px] font-medium text-foreground">
-                No episodes yet
-              </p>
-              <p className="mt-1.5 max-w-[440px] text-[13.5px] leading-relaxed text-muted-foreground">
-                Your audio briefings, plain transcripts, and source links will
-                appear here once episode generation is live.
-              </p>
-            </div>
+            {recentEpisodes.length > 0 ? (
+              <ul className="divide-y divide-border border-b border-border">
+                {recentEpisodes.map((episode) => (
+                  <EpisodeListRow
+                    key={episode.id}
+                    episode={episode}
+                    showBriefingHeader
+                  />
+                ))}
+              </ul>
+            ) : (
+              <div className="border-b border-border py-8">
+                <p className="text-[15px] font-medium text-foreground">
+                  No episodes yet
+                </p>
+                <p className="mt-1.5 max-w-[440px] text-[13.5px] leading-relaxed text-muted-foreground">
+                  Choose New episode on any briefing to start your first
+                  episode.
+                </p>
+              </div>
+            )}
 
             {nextUpcoming && nextUpcomingLabel ? (
-              <Link
-                href={`/briefings/${nextUpcoming.briefing.id}`}
-                className="group flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3.5 text-[13px] transition-colors hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
+              <div className="border-b border-border">
+                <Link
+                  href={`/briefings/${nextUpcoming.briefing.id}`}
+                  className="group flex items-start gap-2.5 py-3.5 text-[13px] transition-colors hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:items-center sm:-mx-2 sm:rounded-lg sm:px-2"
+                >
                   <BriefingCoverSleeve
                     theme={nextUpcoming.briefing.coverTheme}
-                    className="size-[22px] rounded-[5px]"
+                    className="mt-0.5 size-[22px] shrink-0 rounded-[5px] sm:mt-0"
                   />
-                  <span className="truncate font-semibold text-foreground transition-colors group-hover:text-primary">
-                    {nextUpcoming.briefing.title}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground">
-                    Next scheduled
-                  </span>
-                </div>
-                <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
-                  {nextUpcomingLabel}
-                </span>
-              </Link>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="truncate font-semibold text-foreground transition-colors group-hover:text-primary">
+                        {nextUpcoming.briefing.title}
+                      </span>
+                      <span className="hidden shrink-0 text-muted-foreground sm:inline">
+                        Next scheduled
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground sm:shrink-0">
+                      <span className="text-[12.5px] sm:hidden">
+                        Next scheduled
+                      </span>
+                      <span className="font-mono text-[12px] tabular-nums">
+                        {nextUpcomingLabel}
+                      </span>
+                    </div>
+                  </div>
+                </Link>
+              </div>
             ) : null}
           </div>
         </section>
@@ -261,6 +292,9 @@ export default async function DashboardPage() {
                     briefingId={briefing.id}
                     briefingTitle={briefing.title}
                     scheduleStatus={briefing.schedule?.status ?? null}
+                    activeEpisodeId={
+                      activeEpisodeByBriefing.get(briefing.id) ?? null
+                    }
                   />
                 </li>
               );

@@ -1,7 +1,8 @@
 "use client";
 
 import {
-  ArrowUpRight,
+  AudioLines,
+  ChevronRight,
   Loader2,
   MoreHorizontal,
   Pause,
@@ -18,33 +19,33 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { toggleBriefingScheduleAction } from "@/lib/briefings/actions";
 import type { ScheduleStatus } from "@/lib/db/briefing-schema";
+import { generateEpisodeAction } from "@/lib/episodes/actions";
 
 interface DashboardBriefingRowActionsProps {
   briefingId: string;
   briefingTitle: string;
   scheduleStatus: ScheduleStatus | null;
+  activeEpisodeId?: string | null;
 }
 
 export function DashboardBriefingRowActions({
   briefingId,
   briefingTitle,
   scheduleStatus,
+  activeEpisodeId = null,
 }: DashboardBriefingRowActionsProps) {
   const router = useRouter();
-  const [isPending, setIsPending] = useState(false);
+  const [isToggling, setIsToggling] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isPaused = scheduleStatus === "paused";
+  const isBusy = isToggling || isGenerating;
 
   async function handleToggleSchedule(targetStatus: ScheduleStatus) {
-    setIsPending(true);
+    setIsToggling(true);
     setErrorMessage(null);
 
     try {
@@ -54,61 +55,80 @@ export function DashboardBriefingRowActions({
       );
       if (!result.ok) {
         setErrorMessage(result.error);
-        setIsPending(false);
+        setIsToggling(false);
         return;
       }
       router.refresh();
     } catch {
       setErrorMessage("Could not update schedule.");
     } finally {
-      setIsPending(false);
+      setIsToggling(false);
+    }
+  }
+
+  async function handleGenerateEpisode() {
+    setIsGenerating(true);
+    setErrorMessage(null);
+
+    try {
+      const result = await generateEpisodeAction(briefingId);
+      if (!result.ok) {
+        setErrorMessage(result.error);
+        setIsGenerating(false);
+        return;
+      }
+      router.push(`/episodes/${result.episodeId}`);
+    } catch {
+      setErrorMessage("Could not start generation.");
+      setIsGenerating(false);
     }
   }
 
   return (
     <div className="flex shrink-0 flex-col items-end gap-1">
       <div className="flex items-center gap-2">
-        {isPaused ? (
+        {activeEpisodeId ? (
+          <Link
+            href={`/episodes/${activeEpisodeId}`}
+            className="relative inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-primary/25 bg-primary/8 px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-primary/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring after:absolute after:-inset-y-1.5 after:-inset-x-0.5 sm:h-[28px] sm:after:hidden"
+          >
+            <Loader2
+              className="size-3 motion-safe:animate-spin"
+              aria-hidden="true"
+            />
+            <span>In progress</span>
+          </Link>
+        ) : isPaused ? (
           <button
             type="button"
             onClick={() => handleToggleSchedule("active")}
-            disabled={isPending}
-            className="inline-flex h-[27px] items-center justify-center gap-1.5 rounded-[8px] border border-input bg-background px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55"
+            disabled={isBusy}
+            className="relative inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-input bg-background px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55 after:absolute after:-inset-y-1.5 after:-inset-x-0.5 sm:h-[28px] sm:after:hidden"
           >
-            {isPending ? (
+            {isToggling ? (
               <Loader2 className="size-3 animate-spin" aria-hidden="true" />
             ) : null}
             <span>Resume</span>
           </button>
         ) : (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span
-                  tabIndex={0}
-                  className="inline-flex rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <button
-                    type="button"
-                    disabled
-                    className="inline-flex h-[27px] cursor-not-allowed items-center justify-center rounded-[8px] border border-input bg-background px-2.5 text-[12px] font-medium text-primary opacity-65"
-                  >
-                    New episode
-                  </button>
-                </span>
-              }
-            />
-            <TooltipContent>
-              Episode generation is coming in the next milestone
-            </TooltipContent>
-          </Tooltip>
+          <button
+            type="button"
+            onClick={handleGenerateEpisode}
+            disabled={isBusy}
+            className="relative inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-input bg-background px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55 after:absolute after:-inset-y-1.5 after:-inset-x-0.5 sm:h-[28px] sm:after:hidden"
+          >
+            {isGenerating ? (
+              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+            ) : null}
+            <span>{isGenerating ? "Starting..." : "New episode"}</span>
+          </button>
         )}
 
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label={`More options for ${briefingTitle}`}
-            disabled={isPending}
-            className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+            disabled={isBusy}
+            className="relative inline-flex size-8 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 after:absolute after:-inset-1.5 sm:size-7 sm:after:hidden"
           >
             <MoreHorizontal className="size-[18px]" aria-hidden="true" />
           </DropdownMenuTrigger>
@@ -122,12 +142,26 @@ export function DashboardBriefingRowActions({
               render={<Link href={`/briefings/${briefingId}`} />}
               className="cursor-pointer gap-2 rounded-md px-2.5 py-1.5 text-[13px] focus:bg-secondary focus:text-foreground"
             >
-              <ArrowUpRight
+              <ChevronRight
                 className="size-3.5 text-muted-foreground"
                 aria-hidden="true"
               />
               <span>Open briefing</span>
             </DropdownMenuItem>
+
+            {isPaused && !activeEpisodeId ? (
+              <DropdownMenuItem
+                onClick={handleGenerateEpisode}
+                disabled={isBusy}
+                className="cursor-pointer gap-2 rounded-md px-2.5 py-1.5 text-[13px] focus:bg-secondary focus:text-foreground"
+              >
+                <AudioLines
+                  className="size-3.5 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span>New episode</span>
+              </DropdownMenuItem>
+            ) : null}
 
             <DropdownMenuItem
               render={<Link href={`/briefings/${briefingId}/edit`} />}
@@ -147,7 +181,7 @@ export function DashboardBriefingRowActions({
                   onClick={() =>
                     handleToggleSchedule(isPaused ? "active" : "paused")
                   }
-                  disabled={isPending}
+                  disabled={isBusy}
                   className="cursor-pointer gap-2 rounded-md px-2.5 py-1.5 text-[13px] focus:bg-secondary focus:text-foreground"
                 >
                   {isPaused ? (
