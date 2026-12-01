@@ -192,9 +192,12 @@ def reconcile_stalled_requests(
                         finished_at = %s
                     WHERE generation_request_id = %s
                       AND status = 'running'
+                    RETURNING id
                     """,
                 (current_time, request_id),
             )
+            timed_out_attempts = cur.fetchall()
+            had_running_execution = len(timed_out_attempts) > 0
 
             if episode is None or episode["status"] == "failed":
                 cur.execute(
@@ -241,7 +244,30 @@ def reconcile_stalled_requests(
                 completed += 1
                 continue
 
-            if attempt_count < max_attempts:
+            # Separate broker/delivery recovery from execution retry budgets:
+            # if no worker ever started an attempt for this claim, requeue cleanly
+            # without exhausting max_attempts.
+            if not had_running_execution and attempt_count < max_attempts:
+                available_at = current_time + timedelta(
+                    seconds=settings.broker_backoff_seconds
+                )
+                cur.execute(
+                    """
+                        UPDATE generation_requests
+                        SET status = 'pending',
+                            available_at = %s,
+                            claimed_by = NULL,
+                            claimed_at = NULL,
+                            lease_expires_at = NULL,
+                            celery_task_id = NULL,
+                            last_error = 'DELIVERY_LEASE_EXPIRED',
+                            updated_at = %s
+                        WHERE id = %s
+                        """,
+                    (available_at, current_time, request_id),
+                )
+                requeued += 1
+            elif attempt_count < max_attempts:
                 backoff = compute_retry_backoff_seconds(
                     settings.retry_backoff_seconds,
                     attempt_count,
@@ -451,13 +477,14 @@ def claim_pending_requests(
                 )
                 continue
 
+            # Claim the row for broker publication without consuming execution
+            # attempt_count; workers increment attempt_count when execution starts.
             task_id = str(uuid4())
-            next_attempt_count = int(req["attempt_count"]) + 1
+            current_attempt_count = int(req["attempt_count"])
             cur.execute(
                 """
                     UPDATE generation_requests
                     SET status = 'claimed',
-                        attempt_count = %s,
                         claimed_by = %s,
                         claimed_at = %s,
                         lease_expires_at = %s,
@@ -466,7 +493,6 @@ def claim_pending_requests(
                     WHERE id = %s
                     """,
                 (
-                    next_attempt_count,
                     settings.worker_id,
                     current_time,
                     claim_lease_expires_at,
@@ -481,7 +507,7 @@ def claim_pending_requests(
                     episode_id=episode_id,
                     stage=stage,
                     priority=priority,
-                    attempt_count=next_attempt_count,
+                    attempt_count=current_attempt_count,
                     max_attempts=max_attempts,
                     celery_task_id=task_id,
                 )
@@ -497,11 +523,12 @@ def _mark_request_dispatched(
     *,
     now: datetime,
 ) -> None:
-    execution_lease_expires_at = now + timedelta(
-        seconds=settings.execution_lease_seconds
+    delivery_lease_expires_at = now + timedelta(
+        seconds=settings.delivery_lease_seconds
     )
     with conn.transaction(), conn.cursor() as cur:
-        # Guard on status = 'claimed' so a fast worker's completion is never overwritten.
+        # Guard on status = 'claimed' so a fast worker's execution lease or
+        # completion is never overwritten.
         cur.execute(
             """
                 UPDATE generation_requests
@@ -515,7 +542,7 @@ def _mark_request_dispatched(
                 """,
             (
                 now,
-                execution_lease_expires_at,
+                delivery_lease_expires_at,
                 now,
                 req.id,
                 req.celery_task_id,
@@ -532,12 +559,10 @@ def _release_claim_after_broker_error(
 ) -> None:
     retry_at = now + timedelta(seconds=settings.broker_backoff_seconds)
     with conn.transaction(), conn.cursor() as cur:
-        # Do not burn episode retries when the message broker is temporarily unreachable.
         cur.execute(
             """
                 UPDATE generation_requests
                 SET status = 'pending',
-                    attempt_count = GREATEST(attempt_count - 1, 0),
                     available_at = %s,
                     claimed_by = NULL,
                     claimed_at = NULL,

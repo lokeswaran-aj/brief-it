@@ -55,6 +55,7 @@ class WorkerSettings:
     dispatch_interval_seconds: float
     dispatch_batch_size: int
     dispatch_lease_seconds: int
+    delivery_lease_seconds: int
     execution_lease_seconds: int
     retry_backoff_seconds: int
     broker_backoff_seconds: int
@@ -90,6 +91,11 @@ def load_settings() -> WorkerSettings:
             "BRIEF_IT_DISPATCH_LEASE_SECONDS",
             60,
             minimum=5,
+        ),
+        delivery_lease_seconds=_parse_int_env(
+            "BRIEF_IT_DELIVERY_LEASE_SECONDS",
+            120,
+            minimum=10,
         ),
         execution_lease_seconds=_parse_int_env(
             "BRIEF_IT_EXECUTION_LEASE_SECONDS",
